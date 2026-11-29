@@ -6,18 +6,21 @@ from urllib.parse import urlencode
 from tools import airline_website, public_link
 
 
+# Organize flights into outbound and return sections for display.
 def flight_view(result: dict[str, Any]) -> dict[str, Any]:
     source = result["source"]
     destination = result["destination"]
     separate = result["search_mode"] == "separate_one_way_searches"
     round_trip = result["trip_type"] == "round_trip"
 
+    # Group the options for one route and travel date.
     def section(origin, target, travel_date, options, fare_type):
         return {
             "source": origin, "destination": target, "date": travel_date,
             "fare_type": fare_type, "options": options,
         }
 
+    # Prepare one flight option and its booking link for display.
     def option_view(option, origin, target, travel_date):
         view = {key: value for key, value in option.items() if key != "return_options"}
         view["booking_link"] = public_link(option.get("booking_link"))

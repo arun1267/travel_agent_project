@@ -50,12 +50,14 @@ LOGGED_BEDROCK_CODES = RETRYABLE_BEDROCK_CODES | {
 }
 
 
+# List round-trip fares in a readable order.
 def format_round_trip(result: dict[str, Any]) -> str:
     """Render the sorted search results directly so the model cannot omit rows."""
     currency = result.get("currency", "INR")
     price_prefix = "₹" if currency == "INR" else f"{currency} "
     separate = result.get("search_mode") == "separate_one_way_searches"
 
+    # Describe one flight and its price.
     def describe(option: dict[str, Any], price: Any) -> str:
         segments = option.get("segments") or []
         first, last = (segments[0], segments[-1]) if segments else ({}, {})
@@ -105,6 +107,7 @@ def format_round_trip(result: dict[str, Any]) -> str:
 class TravelAgent:
     """Runs the Bedrock model and handles its tool-use cycle."""
 
+    # Set up the model, travel tools and chat memory.
     def __init__(
         self,
         tools: TravelTools | None = None,
@@ -134,6 +137,7 @@ class TravelAgent:
         )
         log_event("agent_ready")
 
+    # Choose settings supported by the current model.
     def _inference_config(self) -> dict[str, Any]:
         """GPT-6 / GPT-5.x on Bedrock reject temperature and topP."""
         config: dict[str, Any] = {"maxTokens": 3500}
@@ -150,6 +154,7 @@ class TravelAgent:
             config["topP"] = 0.9
         return config
 
+    # Send the conversation to Bedrock and read its reply.
     def _invoke_model(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         request = dict(
             modelId=self.model_id,
@@ -183,6 +188,7 @@ class TravelAgent:
                     raise
             time.sleep(0.5 * 2**attempt)
 
+    # Run a memory operation and handle storage errors.
     def _memory_call(self, operation, *args):
         try:
             with track_operation("memory_operation", "redis", operation=operation.__name__):
@@ -190,6 +196,7 @@ class TravelAgent:
         except RedisError:
             return None
 
+    # Summarize saved searches for follow-up questions.
     def _build_context_note(self, session_id: str) -> str:
         """Provide saved search details for follow-up questions in this session."""
         stored = self._memory_call(self.memory.get_all_tool_results, session_id) or {}
@@ -229,6 +236,7 @@ class TravelAgent:
             + "\n".join(parts)
         )
 
+    # Process a chat message and return the reply text.
     def chat(
         self,
         user_message: str,
@@ -238,6 +246,7 @@ class TravelAgent:
         """Send a message, execute tools, calculate budget, return answer."""
         return self.chat_with_results(user_message, session_id, conversation_history)["answer"]
 
+    # Return the reply together with this turn's travel results.
     def chat_with_results(
         self,
         user_message: str,
@@ -250,6 +259,7 @@ class TravelAgent:
         with track_request() as metrics:
             return self._chat(user_message, session_id, conversation_history, metrics, budget_inputs or {})
 
+    # Run a travel search and record its outcome.
     def _run_search_tool(self, name, arguments):
         _, key = TOOL_RESULTS.get(name, ("Travel", ""))
         with track_operation("tool_call", "tools", tool=name if key else "unknown") as details:
@@ -261,7 +271,14 @@ class TravelAgent:
                 details["outcome"] = "empty"
             return result
 
+    # Coordinate conversation history, model replies and travel searches for one message.
     def _chat(self, user_message, session_id, conversation_history, metrics, budget_inputs) -> dict[str, Any]:
+        saved_tool_results = self._memory_call(self.memory.get_all_tool_results, session_id) or {}
+        saved_budget_inputs = self._memory_call(self.memory.get_budget_inputs, session_id) or {}
+        effective_budget_inputs = dict(saved_budget_inputs)
+        effective_budget_inputs.update(budget_inputs or {})
+        if budget_inputs:
+            self._memory_call(self.memory.save_budget_inputs, session_id, effective_budget_inputs)
         if conversation_history is None:
             simple_history = self._memory_call(self.memory.get_messages, session_id) or []
             conversation_history = self.to_bedrock_history(simple_history)
@@ -285,6 +302,7 @@ class TravelAgent:
         searched: dict[tuple[str, str], tuple[dict[str, Any], str | None]] = {}
         budget_data = None
 
+        # Save the conversation and package the final reply and search results.
         def finish(answer: str, outcome: str = "success") -> dict[str, Any]:
             flight_result = current_results.get("search_flights") or {}
             if flight_result.get("trip_type") == "round_trip" and (
@@ -306,6 +324,7 @@ class TravelAgent:
                 "outcome": metrics.outcome,
             }
 
+        # Build a partial reply from the results already available.
         def partial_answer(reason: str) -> dict[str, Any]:
             lines = [reason]
             for tool_name, result in current_results.items():
@@ -434,10 +453,17 @@ class TravelAgent:
                 # ----- Python budget calculation -----
                 flight_result = current_results.get("search_flights")
                 hotel_result = current_results.get("search_hotels")
-                if tool_results and (flight_result or hotel_result):
+                # A follow-up may search only hotels or only flights. Keep
+                # the other component from the saved trip state when
+                # recalculating the complete budget.
+                if "search_flights" not in current_results:
+                    flight_result = saved_tool_results.get("flights")
+                if "search_hotels" not in current_results:
+                    hotel_result = saved_tool_results.get("hotels")
+                if tool_results and (flight_result or hotel_result or "search_flights" in current_results or "search_hotels" in current_results):
                     flight = flight_result or {}
                     hotel = hotel_result or {}
-                    nights = budget_inputs.get("nights")
+                    nights = effective_budget_inputs.get("nights")
                     if nights is None:
                         start, end = (
                             (hotel.get("check_in"), hotel.get("check_out"))
@@ -452,10 +478,11 @@ class TravelAgent:
                     budget_data = self.tools.calculate_budget(
                         flight_result=flight_result,
                         hotel_result=hotel_result,
-                        travellers=budget_inputs.get("travellers") or hotel.get("travellers") or flight.get("travellers"),
+                        travellers=effective_budget_inputs.get("travellers") or hotel.get("travellers") or flight.get("travellers"),
                         nights=nights,
                         rooms=hotel.get("rooms"),
-                        total_budget=budget_inputs.get("total_budget"),
+                        total_budget=effective_budget_inputs.get("total_budget"),
+                        travel_days=effective_budget_inputs.get("travel_days"),
                     )
                     tool_results.append({"text": "Budget calculation: " + json.dumps(budget_data)})
 
@@ -484,6 +511,7 @@ class TravelAgent:
             log_event("request_issue", error_type=type(error).__name__)
             return partial_answer("I couldn't finish planning this trip. Please try again.")
 
+    # Convert saved messages into the format Bedrock expects.
     @staticmethod
     def to_bedrock_history(
         chat_messages: list[dict[str, str]],

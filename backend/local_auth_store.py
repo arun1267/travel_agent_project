@@ -7,13 +7,16 @@ from time import monotonic
 class LocalAuthStore:
     """Support one backend worker when Redis is unavailable in local development."""
 
+    # Prepare storage and a lock for simultaneous requests.
     def __init__(self):
         self._values = {}
         self._lock = Lock()
 
+    # Remove expired entries.
     def _prune(self, now):
         self._values = {key: row for key, row in self._values.items() if now < row[1]}
 
+    # Store a value until it expires, optionally only when the key is new.
     def set(self, key, value, *, ex, nx=False):
         with self._lock:
             now = monotonic()
@@ -23,11 +26,13 @@ class LocalAuthStore:
             self._values[key] = (value, now + ex)
             return True
 
+    # Look up a value after clearing expired entries.
     def get(self, key):
         with self._lock:
             self._prune(monotonic())
             return self._values.get(key, (None, 0))[0]
 
+    # Change when an existing entry expires.
     def expire(self, key, seconds):
         with self._lock:
             now = monotonic()
@@ -37,11 +42,13 @@ class LocalAuthStore:
             self._values[key] = (self._values[key][0], now + seconds)
             return True
 
+    # Remove the entries for the given keys.
     def delete(self, *keys):
         with self._lock:
             for key in keys:
                 self._values.pop(key, None)
 
+    # Count attempts in the current time window and report the remaining time.
     def increment_rate(self, key, window):
         with self._lock:
             now = monotonic()

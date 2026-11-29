@@ -42,10 +42,12 @@ class SignupRequest(LoginRequest):
     password: str = Field(min_length=12, max_length=256)
 
 
+# Find the file used to store registered accounts.
 def accounts_path() -> Path:
     return Path(os.getenv("TRAVEL_ACCOUNTS_FILE") or Path(__file__).with_name("login.json"))
 
 
+# Read saved accounts or start with an empty collection if the file is missing.
 def load_accounts(path):
     try:
         accounts = json.loads(path.read_text(encoding="utf-8"))
@@ -56,6 +58,7 @@ def load_accounts(path):
     return accounts
 
 
+# Write accounts to a temporary file before replacing the saved copy.
 def save_accounts(path, accounts):
     temporary = None
     try:
@@ -70,6 +73,7 @@ def save_accounts(path, accounts):
             temporary.unlink(missing_ok=True)
 
 
+# Select Redis or local memory for storing login information.
 @lru_cache(maxsize=1)
 def get_auth_store():
     if os.getenv("TRAVEL_AUTH_STORE") == "memory":
@@ -81,14 +85,17 @@ def get_auth_store():
     )
 
 
+# Turn text into a hash for use in storage keys.
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+# Build the key used to look up a login token.
 def token_key(token: str) -> str:
     return f"travel:auth:token:{digest(token)}"
 
 
+# Run a storage operation and translate Redis failures into API errors.
 def redis_call(operation, *args, **kwargs):
     try:
         return operation(*args, **kwargs)
@@ -96,6 +103,7 @@ def redis_call(operation, *args, **kwargs):
         raise HTTPException(503, "Authentication and session storage is temporarily unavailable.") from error
 
 
+# Count requests and reject attempts that exceed the limit.
 def rate_limit(client, bucket: str, limit: int, window: int = 60):
     key = f"travel:rate:{bucket}"
     if isinstance(client, LocalAuthStore):
@@ -106,10 +114,12 @@ def rate_limit(client, bucket: str, limit: int, window: int = 60):
         raise HTTPException(429, "Too many requests. Try again shortly.", headers={"Retry-After": str(max(1, ttl))})
 
 
+# Combine the password and its salt to make a hash for verification.
 def hash_password(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
 
 
+# Register a username and save its password hash.
 def signup(payload: SignupRequest, request: Request, client=Depends(get_auth_store)):
     address = request.client.host if request.client else "unknown"
     rate_limit(client, f"signup:address:{digest(address)}", 5)
@@ -128,6 +138,7 @@ def signup(payload: SignupRequest, request: Request, client=Depends(get_auth_sto
         raise HTTPException(503, "The login file is temporarily unavailable.") from error
 
 
+# Check the login details and issue a token.
 def login(payload: LoginRequest, request: Request, response: Response, client=Depends(get_auth_store)):
     username = payload.username.lower()
     address = request.client.host if request.client else "unknown"
@@ -153,6 +164,7 @@ def login(payload: LoginRequest, request: Request, response: Response, client=De
     return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL}
 
 
+# Identify the signed-in user from the request token.
 def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), client=Depends(get_auth_store)):
     user = redis_call(client.get, token_key(credentials.credentials)) if credentials else None
     if not user:
@@ -160,6 +172,7 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bear
     return user
 
 
+# Apply the user's request limit for chat or search.
 def limit_api(request: Request, user: str = Depends(current_user), client=Depends(get_auth_store)):
     lane = "chat" if request.url.path == "/api/chat" else "search"
     default = 10 if lane == "chat" else 30
@@ -173,11 +186,13 @@ def limit_api(request: Request, user: str = Depends(current_user), client=Depend
     return user
 
 
+# Delete the token to sign the user out.
 def logout(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), client=Depends(get_auth_store)):
     if credentials:
         redis_call(client.delete, token_key(credentials.credentials))
 
 
+# Create a chat session or check who owns the existing session.
 def chat_session(client, user: str, session_id: str | None) -> str:
     if session_id is None:
         while True:

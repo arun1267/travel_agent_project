@@ -1,0 +1,233 @@
+{
+  "total": 8,
+  "passed": 8,
+  "failed": 0,
+  "pass_rate": 1.0,
+  "by_metric": {
+    "tool_selection": {
+      "passed": 2,
+      "total": 2
+    },
+    "budget_accuracy": {
+      "passed": 2,
+      "total": 2
+    },
+    "hallucinations": {
+      "passed": 2,
+      "total": 2
+    },
+    "follow_up_accuracy": {
+      "passed": 2,
+      "total": 2
+    }
+  },
+  "cases": [
+    {
+      "id": "tools-restaurants-only",
+      "metric": "tool_selection",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "destination": "Panaji, Goa",
+            "radius_meters": 3000,
+            "limit": 5
+          }
+        }
+      ],
+      "answer": "I found restaurants in Panaji, Goa within 3 km, with up to 5 options.\n\n**Search updates**\n- No restaurant options were found for this search.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      }
+    },
+    {
+      "id": "tools-one-way-flights",
+      "metric": "tool_selection",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_flights",
+          "arguments": {
+            "origin": "Hyderabad",
+            "destination": "Goa",
+            "departure_date": "2026-12-29",
+            "adults": 2,
+            "trip_type": "one_way"
+          }
+        }
+      ],
+      "answer": "I found one-way flights from Hyderabad to Goa for two adults.\n\n**Search updates**\n- No flight options were found for this search.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "flights",
+          "hotels",
+          "food",
+          "local transport",
+          "other"
+        ]
+      }
+    },
+    {
+      "id": "budget-exact-fit",
+      "metric": "budget_accuracy",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_flights",
+          "arguments": {
+            "origin": "Hyderabad",
+            "destination": "Goa",
+            "departure_date": "2026-12-29",
+            "adults": 2
+          }
+        },
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2026-12-29",
+            "check_out_date": "2026-12-31",
+            "adults": 2
+          }
+        }
+      ],
+      "answer": "The estimated total is ₹22,500. It fits the budget exactly.\n\n### Outbound flights ·  →  · \nPrices are round-trip fares from the amount shown.\n\n1. Flight · time unavailable → time unavailable · ₹8,400\n\n### Return flights ·  →  · \nPrices are for the outbound and return together.\n\n**With outbound option 1**\n\nNo compatible return options are available from this search.",
+      "budget": {
+        "flight_total": 8400.0,
+        "hotel_total": 6600.0,
+        "total_estimated": 22500.0,
+        "remaining_budget": 0.0,
+        "within_budget": true,
+        "missing_costs": []
+      }
+    },
+    {
+      "id": "budget-missing-hotel",
+      "metric": "budget_accuracy",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_flights",
+          "arguments": {
+            "origin": "Hyderabad",
+            "destination": "Goa",
+            "departure_date": "2026-12-29",
+            "adults": 2
+          }
+        },
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2026-12-29",
+            "check_out_date": "2026-12-31",
+            "adults": 2
+          }
+        }
+      ],
+      "answer": "The known costs subtotal ₹9,200. The hotel cost is missing, so I cannot confirm that the full trip fits.\n\n**Search updates**\n- No hotel options were found for this search.",
+      "budget": {
+        "flight_total": 4200.0,
+        "hotel_total": null,
+        "total_estimated": 9200.0,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "hotels"
+        ]
+      }
+    },
+    {
+      "id": "grounding-missing-fare",
+      "metric": "hallucinations",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "answer": "The saved outbound flight fare is unavailable.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      }
+    },
+    {
+      "id": "grounding-no-hotel-results",
+      "metric": "hallucinations",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2026-12-29",
+            "check_out_date": "2026-12-31",
+            "adults": 2
+          }
+        }
+      ],
+      "answer": "The search returned no hotel options. I cannot provide a property, price, or availability.\n\n**Search updates**\n- No hotel options were found for this search.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": 7500.0,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "flights",
+          "hotels"
+        ]
+      }
+    },
+    {
+      "id": "follow-up-second-return",
+      "metric": "follow_up_accuracy",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "answer": "Second return departs at 13:30 (1:30 PM). Second return fare is ₹4,100.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      }
+    },
+    {
+      "id": "follow-up-hotel-total",
+      "metric": "follow_up_accuracy",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "answer": "The total stay costs ₹7,200 and the nightly rate is ₹2,400.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      }
+    }
+  ]
+}

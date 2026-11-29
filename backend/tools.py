@@ -27,6 +27,7 @@ AIRLINE_WEBSITES = {
 }
 
 
+# Look up an airline's website by name.
 def airline_website(airline: Any) -> str | None:
     if not isinstance(airline, str):
         return None
@@ -34,6 +35,7 @@ def airline_website(airline: Any) -> str | None:
     return AIRLINE_WEBSITES.get(key)
 
 
+# Check whether a link can be included in public results.
 def public_link(value: Any) -> str | None:
     if not isinstance(value, str) or any(c.isspace() for c in value):
         return None
@@ -93,6 +95,7 @@ class TravelTools:
         "heritage"
     )
 
+    # Load credentials and airport data for the travel searches.
     def __init__(
         self,
         serpapi_key: str | None = None,
@@ -110,6 +113,7 @@ class TravelTools:
     # Helpers
     # ------------------------------------------------------------------
 
+    # Request data from a search provider and handle service errors.
     def _get(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
         if url == self.SERPAPI_URL:
             provider = "SerpApi"
@@ -142,6 +146,7 @@ class TravelTools:
             except requests.RequestException:
                 raise SearchUnavailable(f"{provider} search is temporarily unavailable.") from None
 
+    # Read the provider's JSON reply and check for errors.
     @staticmethod
     def _parse_response(response, provider: str, details: dict) -> dict[str, Any]:
         try:
@@ -157,11 +162,13 @@ class TravelTools:
             raise SearchUnavailable(f"{provider} search is temporarily unavailable.")
         return data
 
+    # Stop the search if the required API key is missing.
     def _require_key(self, key: str | None, name: str) -> None:
         if not key:
             log_event("search_configuration", setting=name, error_code="missing_credential")
             raise SearchUnavailable("Search is temporarily unavailable.")
 
+    # Find the three-letter airport code for a city or airport.
     def resolve_airport_code(self, place: str) -> str:
         """Resolve a city/airport name to an IATA code."""
         value = place.strip()
@@ -200,6 +207,7 @@ class TravelTools:
         )
         return matches[0][0]
 
+    # Look up a destination's coordinates and address.
     def _geocode(self, destination: str) -> tuple[float, float, str, dict]:
         """Return lat, lon, formatted address, and full first result."""
         self._require_key(self.geoapify_key, "GEOAPIFY_KEY")
@@ -223,6 +231,7 @@ class TravelTools:
             result,
         )
 
+    # Return a number as a decimal or mark it as missing.
     @staticmethod
     def _safe_number(value: Any) -> float | None:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -233,6 +242,7 @@ class TravelTools:
     # Public tools
     # ------------------------------------------------------------------
 
+    # Decide whether the journey is one-way or round-trip.
     @staticmethod
     def _normalize_trip_type(trip_type: str | None, return_date: str | None) -> str:
         value = (trip_type or "").lower().replace("-", "_").replace(" ", "_")
@@ -242,9 +252,11 @@ class TravelTools:
             return "round_trip"
         return "round_trip" if return_date else "one_way"
 
+    # Check whether an airport is in India.
     def _is_indian_airport(self, code: str) -> bool:
         return self.airports.get(code, {}).get("country") == "IN"
 
+    # Ask Apify for flights in one direction and collect the options.
     def _search_apify_flights(
         self, origin: str, destination: str, date: str, adults: int, currency: str,
     ) -> list[dict[str, Any]]:
@@ -324,6 +336,7 @@ class TravelTools:
             })
         return sorted(options, key=lambda row: row["price"] if row["price"] is not None else float("inf"))
 
+    # Find flights for the route and include a return search when needed.
     def search_flights(
         self,
         origin: str,
@@ -394,6 +407,7 @@ class TravelTools:
             "note": "Indicative fares. Round-trip estimates use two separately priced one-way flights.",
         }
 
+    # Find hotels for the destination and stay dates.
     def search_hotels(
         self,
         destination: str,
@@ -473,6 +487,7 @@ class TravelTools:
             "note": "Indicative listings only. No room has been reserved.",
         }
 
+    # Find restaurants within the requested distance of the destination.
     def search_restaurants(
         self,
         destination: str,
@@ -516,6 +531,7 @@ class TravelTools:
             "note": "Restaurant search results; verify current opening hours before visiting.",
         }
 
+    # Find attractions near the destination.
     def search_attractions(
         self,
         destination: str,
@@ -586,6 +602,7 @@ class TravelTools:
     # Budget calculation (Python does the math)
     # ------------------------------------------------------------------
 
+    # Estimate trip costs using fares, hotel prices and daily expenses.
     def calculate_budget(
         self,
         flight_result: dict[str, Any] | None,
@@ -594,6 +611,7 @@ class TravelTools:
         nights: int | None = 1,
         rooms: int | None = 1,
         total_budget: float | None = None,
+        travel_days: int | None = None,
         food_per_person_per_day: float = 800.0,
         local_transport_per_day: float = 600.0,
         other_per_day: float = 300.0,
@@ -606,6 +624,10 @@ class TravelTools:
         travellers = max(1, int(travellers)) if travellers is not None else None
         nights = max(0, int(nights)) if nights is not None else None
         rooms = max(1, int(rooms)) if rooms is not None else None
+        if travel_days is None and nights is not None:
+            travel_days = nights + 1
+        elif travel_days is not None:
+            travel_days = max(1, int(travel_days))
 
         notes: list[str] = []
         warnings: list[str] = []
@@ -687,13 +709,13 @@ class TravelTools:
 
         # ---------- Daily estimates ----------
         food_cost = (
-            food_per_person_per_day * travellers * nights
-            if travellers is not None and nights is not None else None
+            food_per_person_per_day * travellers * travel_days
+            if travellers is not None and travel_days is not None else None
         )
-        local_transport_cost = local_transport_per_day * nights if nights is not None else None
-        other_cost = other_per_day * nights if nights is not None else None
-        if nights is None:
-            warnings.append("Daily expenses require a known stay duration.")
+        local_transport_cost = local_transport_per_day * travel_days if travel_days is not None else None
+        other_cost = other_per_day * travel_days if travel_days is not None else None
+        if travel_days is None:
+            warnings.append("Daily expenses require known travel dates or travel days.")
         elif travellers is None:
             warnings.append("Food costs require a known traveller count.")
 
@@ -732,6 +754,7 @@ class TravelTools:
         return {
             "travellers": travellers,
             "nights": nights,
+            "travel_days": travel_days,
             "rooms": rooms,
             "currency": "INR",
             "flight": {
@@ -768,6 +791,7 @@ class TravelTools:
     # Bedrock tool specs + dispatcher
     # ------------------------------------------------------------------
 
+    # Describe the tools and their inputs so the model can request them.
     @staticmethod
     def bedrock_tool_specs() -> list[dict[str, Any]]:
         """Advertise the same argument schemas the dispatcher enforces."""
@@ -788,6 +812,7 @@ class TravelTools:
             for name, arguments in TOOL_ARGUMENTS.items()
         ]
 
+    # Check the model's arguments and run the matching travel tool.
     def run_tool(self, tool_name: str, arguments: Any) -> dict[str, Any]:
         """Validate model input before dispatching a supported search."""
         schema = TOOL_ARGUMENTS.get(tool_name) if isinstance(tool_name, str) else None

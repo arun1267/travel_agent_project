@@ -29,6 +29,7 @@ class FlightArguments(SearchArguments):
     adults: PartySize
     currency: Literal["INR"] = "INR"
 
+    # Check the airports and dates before searching for flights.
     @model_validator(mode="after")
     def check_trip(self):
         departure = date.fromisoformat(self.departure_date)
@@ -49,6 +50,7 @@ class HotelArguments(SearchArguments):
     rooms: PartySize = 1
     currency: Literal["INR"] = "INR"
 
+    # Check that check-in is today or later and check-out follows it.
     @model_validator(mode="after")
     def check_stay(self):
         check_in = date.fromisoformat(self.check_in_date)

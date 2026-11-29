@@ -46,6 +46,7 @@ app.post("/api/auth/signup", status_code=201)(signup)
 app.post("/api/auth/logout", status_code=204)(logout)
 
 
+# Return a simple validation error for login or signup and use standard errors elsewhere.
 @app.exception_handler(RequestValidationError)
 async def handle_validation_error(request: Request, error: RequestValidationError):
     if request.url.path in {"/api/auth/signup", "/api/auth/login"}:
@@ -64,6 +65,7 @@ class TripDetails(BaseModel):
     start_date: date
     end_date: date | None = None
 
+    # Check that the route and dates make sense for this trip.
     @model_validator(mode="after")
     def validate_trip(self):
         if self.source.casefold() == self.destination.casefold():
@@ -77,6 +79,7 @@ class TripDetails(BaseModel):
             raise ValueError("A one-way trip cannot include a return date.")
         return self
 
+    # Describe the trip in words for the chat agent.
     def context(self) -> str:
         trip_type = "round trip" if self.trip_type == "round" else "one-way trip"
         context = (
@@ -105,11 +108,13 @@ class ChatResponse(BaseModel):
     outcome: Literal["success", "partial", "error"]
 
 
+# Provide the shared agent with travel tools and chat storage.
 @lru_cache(maxsize=1)
 def get_agent() -> TravelAgent:
     return TravelAgent(tools=get_tools(), memory=TravelMemory(client=get_auth_store()))
 
 
+# Provide the shared tools used by search requests.
 @lru_cache(maxsize=1)
 def get_tools() -> TravelTools:
     return TravelTools()
@@ -122,6 +127,7 @@ class HotelSearch(BaseModel):
     travellers: int = Field(default=1, strict=True, ge=1, le=9)
     rooms: int = Field(default=1, strict=True, ge=1, le=9)
 
+    # Check that the hotel stay starts today or later and ends after check-in.
     @model_validator(mode="after")
     def validate_dates(self):
         if self.check_in_date < date.today() or self.check_out_date <= self.check_in_date:
@@ -135,6 +141,7 @@ class RestaurantSearch(BaseModel):
     limit: int = Field(default=10, ge=1, le=20)
 
 
+# Run the requested search and handle search errors.
 def run_search(method, **kwargs):
     with track_request() as metrics:
         try:
@@ -157,11 +164,13 @@ def run_search(method, **kwargs):
         return result
 
 
+# Confirm that the API is running.
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# Check whether the services and settings needed by the API are ready.
 @app.get("/ready", responses={503: {"description": "A required check failed"}})
 def readiness():
     provider_keys = ("APIFY_TOKEN", "SERPAPI_KEY", "GEOAPIFY_KEY")
@@ -194,6 +203,7 @@ def readiness():
     )
 
 
+# List available cities from the airport data in alphabetical order.
 @app.get("/api/cities")
 def cities() -> list[str]:
     airports = get_tools().airports.values()
@@ -204,6 +214,7 @@ def cities() -> list[str]:
     }, key=str.casefold)
 
 
+# Search for flights and prepare the results for display.
 @app.post("/api/flights", dependencies=[Depends(limit_api)])
 def flights(request: TripDetails):
     result = run_search(
@@ -216,6 +227,7 @@ def flights(request: TripDetails):
     return flight_view(result)
 
 
+# Find hotels for the requested destination and dates.
 @app.post("/api/hotels", dependencies=[Depends(limit_api)])
 def hotels(request: HotelSearch):
     return run_search(
@@ -226,11 +238,13 @@ def hotels(request: HotelSearch):
     )
 
 
+# Find restaurants around the requested destination.
 @app.post("/api/restaurants", dependencies=[Depends(limit_api)])
 def restaurants(request: RestaurantSearch):
     return run_search("search_restaurants", **request.model_dump())
 
 
+# Check the chat session and pass the message and trip details to the agent.
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(get_auth_store)):
     session_id = chat_session(client, user, request.session_id)

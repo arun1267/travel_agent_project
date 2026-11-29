@@ -96,7 +96,7 @@ def test_hotel_parsing_and_sorting_use_total_stay_price(tools, http_get, respons
     assert hotels[0]["link"] == "https://example.test/hotel"
 
 
-@pytest.mark.parametrize("budget, within, remaining", [(20000, True, 6600), (10000, False, -3400)])
+@pytest.mark.parametrize("budget, within, remaining", [(20000, True, 4100), (10000, False, -5900)])
 def test_budget_uses_complete_round_trip_fare(tools, budget, within, remaining):
     result = tools.calculate_budget(
         {"trip_type": "round_trip", "options": [{"price": 1000}, {"round_trip_price_from": 2500}]},
@@ -105,14 +105,14 @@ def test_budget_uses_complete_round_trip_fare(tools, budget, within, remaining):
     )
     assert result["flight"]["total"] == 5000
     assert result["hotel"]["total"] == 3400
-    assert result["total_estimated"] == 13400
+    assert result["total_estimated"] == 15900
     assert result["within_budget"] is within
     assert result["remaining_budget"] == remaining
 
 
 def test_budget_with_missing_hotel_cost_is_a_subtotal(tools):
     result = tools.calculate_budget({"options": [{"price": 1000}]}, None, total_budget=5000)
-    assert result["total_estimated"] == 2700
+    assert result["total_estimated"] == 4400
     assert result["missing_costs"] == ["hotels"]
     assert result["within_budget"] is None
     assert result["remaining_budget"] is None

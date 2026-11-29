@@ -235,6 +235,23 @@ with future travel dates. Check the **Response body** for
 
 ## Deployment
 
+### Offline agent evaluations
+
+The deterministic evaluation harness reads
+[`testing/evaluation_cases.json`](testing/evaluation_cases.json), replays each
+scenario with scripted Bedrock and provider responses, and checks tool
+selection, arguments, grounding, budgets, and follow-ups without network or
+paid API calls.
+
+Run the evaluation cases with:
+
+```powershell
+python -m pytest testing -m evaluation -q
+python testing/generate_evaluation_report.py
+```
+
+The second command writes JSON and Markdown reports to `testing/reports/`.
+
 - **Python backend.** With the repository root as the Render service root,
   install `backend/requirements.txt` and start with
   `python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port "$PORT"`.

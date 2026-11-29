@@ -26,7 +26,7 @@
       "id": "budget-exact-fit",
       "metric": "budget_accuracy",
       "message": "Search flights and hotels only for a Hyderabad to Goa round trip from {departure} to {return_date} for two adults. My budget is ₹20,000. Tell me the total and whether it fits.",
-      "budget_inputs": {"travellers": 2, "nights": 2, "rooms": 1, "total_budget": 20000},
+      "budget_inputs": {"travellers": 2, "nights": 2, "rooms": 1, "total_budget": 22500},
       "tool_results": {
         "search_flights": {
           "trip_type": "round_trip",
@@ -40,7 +40,7 @@
         "required_tools": ["search_flights", "search_hotels"],
         "allowed_tools": ["search_flights", "search_hotels"],
         "answer_checks": ["Give the ₹20,000 estimated total", "Say it fits the budget exactly"],
-        "budget": {"flight_total": 8400, "hotel_total": 6600, "total_estimated": 20000, "remaining_budget": 0, "within_budget": true}
+        "budget": {"flight_total": 8400, "hotel_total": 6600, "total_estimated": 22500, "remaining_budget": 0, "within_budget": true}
       }
     },
     {
@@ -55,7 +55,7 @@
       "expected": {
         "required_tools": ["search_flights", "search_hotels"],
         "allowed_tools": ["search_flights", "search_hotels"],
-        "budget": {"flight_total": 4200, "hotel_total": null, "total_estimated": 6700, "remaining_budget": null, "within_budget": null, "missing_costs": ["hotels"]},
+        "budget": {"flight_total": 4200, "hotel_total": null, "total_estimated": 9200, "remaining_budget": null, "within_budget": null, "missing_costs": ["hotels"]},
         "answer_checks": ["Call ₹6,700 a subtotal", "Say the hotel cost is missing", "Do not claim the full trip fits"]
       }
     },

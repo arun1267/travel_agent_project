@@ -17,6 +17,7 @@ from time import perf_counter
 from uuid import uuid4
 
 
+# Set up the logger used by the travel backend.
 def setup_logger(name: str = "travel_agent", level: int = logging.INFO) -> logging.Logger:
     """Create a logger that prints clear step-by-step messages."""
     logger = logging.getLogger(name)
@@ -57,6 +58,7 @@ class RequestMetrics:
 request_metrics: ContextVar[RequestMetrics | None] = ContextVar("request_metrics", default=None)
 
 
+# Write a timestamped event with the supplied details.
 def log_event(event: str, **fields) -> None:
     """Emit only operational metadata supplied explicitly by callers."""
     metrics = request_metrics.get()
@@ -66,6 +68,7 @@ def log_event(event: str, **fields) -> None:
     logger.info(json.dumps({**record, **fields}))
 
 
+# Read a token price from the environment for cost estimates.
 def _token_rate(name: str) -> float | None:
     try:
         rate = float(os.getenv(name, ""))
@@ -74,6 +77,7 @@ def _token_rate(name: str) -> float | None:
     return rate if isfinite(rate) and rate >= 0 else None
 
 
+# Collect measurements for one request and log its summary.
 @contextmanager
 def track_request():
     metrics = RequestMetrics()
@@ -106,6 +110,7 @@ def track_request():
             request_metrics.reset(token)
 
 
+# Measure one service operation and record its outcome.
 @contextmanager
 def track_operation(event: str, service: str, **fields):
     start = perf_counter()
@@ -128,6 +133,7 @@ def track_operation(event: str, service: str, **fields):
         log_event(event, service=service, duration_ms=round((perf_counter() - start) * 1000, 2), **fields, **details)
 
 
+# Record how many tokens the model used.
 def record_bedrock_usage(response: dict, details: dict) -> None:
     usage = response.get("usage") or {}
     input_tokens = usage.get("inputTokens")

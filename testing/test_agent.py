@@ -82,9 +82,54 @@ def test_tool_response_ids_and_partial_budget(agent, monkeypatch):
     assert budget["nights"] == 0
     assert budget["rooms"] is None
     assert budget["stated_budget"] == 12345.67
-    assert budget["total_estimated"] == 3600
+    assert budget["total_estimated"] == 6900
+    assert budget["travel_days"] == 1
     assert budget["within_budget"] is None
     assert agent.memory.get_tool_result("session", "search_flights")["options"][0]["price"] == 1200
+
+
+def test_follow_up_budget_retains_saved_flight_and_uses_travel_days(agent):
+    agent.tools.run_tool = Mock(side_effect=[
+        {
+            "trip_type": "one_way",
+            "travellers": 2,
+            "prices_include_all_travellers": True,
+            "departure_date": "2030-01-10",
+            "options": [{"price": 10000}],
+        },
+        {
+            "check_in": "2030-01-10",
+            "check_out": "2030-01-13",
+            "rooms": 1,
+            "hotels": [{"name": "Cheaper Hotel", "total_price": 4000}],
+        },
+    ])
+    agent.client.converse.side_effect = [
+        reply(tool_call(
+            "search_flights", "flight", origin="HYD", destination="GOI",
+            departure_date="2030-01-10", adults=2,
+        ), stop_reason="tool_use"),
+        reply({"text": "Initial plan."}),
+        reply(tool_call(
+            "search_hotels", "hotel", destination="Goa",
+            check_in_date="2030-01-10", check_out_date="2030-01-13", adults=2,
+        ), stop_reason="tool_use"),
+        reply({"text": "Updated with a cheaper hotel."}),
+    ]
+
+    first = agent.chat_with_results(
+        "Find flights", "follow-up-budget",
+        budget_inputs={"travellers": 2, "nights": 3, "total_budget": 25000},
+    )
+    second = agent.chat_with_results("Find a cheaper hotel", "follow-up-budget")
+
+    assert first["budget"]["flight"]["total"] == 10000
+    assert second["budget"]["flight"]["total"] == 10000
+    assert second["budget"]["hotel"]["total"] == 4000
+    assert second["budget"]["nights"] == 3
+    assert second["budget"]["travel_days"] == 4
+    assert second["budget"]["total_estimated"] == 24000
+    assert second["budget"]["within_budget"] is True
 
 
 def test_bedrock_model_timeout_recovers(agent, monkeypatch):
