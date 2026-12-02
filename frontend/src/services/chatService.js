@@ -72,3 +72,16 @@ export async function sendChatMessage(token, message, sessionId, trip = null) {
 
   return response.json();
 }
+export async function accountRequest(token, path, method = "GET", body) {
+  const response = await fetch(`${API_BASE_URL}/api/me/${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const error = new Error(response.status === 401 ? "Please sign in again." : "Could not complete the request. Please try again.");
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}

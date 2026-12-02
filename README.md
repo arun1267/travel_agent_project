@@ -9,6 +9,24 @@ results appear in the Flights, Hotels, Restaurants, and Places to Visit tabs.
 Place cards link to Maps and let travellers ask the assistant about a
 specific attraction.
 
+## Run with Docker Compose
+
+Install Docker Engine with the Compose v2 plugin, or Docker Desktop with Linux containers enabled. Run the following commands from the cloned repository root.
+
+1. Copy the root `.env.example` to `.env`. Use `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell.
+2. Set a strong `POSTGRES_PASSWORD` for the new local database. Enter your `APIFY_TOKEN`, `SERPAPI_KEY`, and `GEOAPIFY_KEY`. Set `AWS_REGION` and `BEDROCK_MODEL_ID` for a model your AWS identity can invoke. For local use, supply `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. If you already use `backend/.env`, copy the provider settings into the root file. Compose supplies its own internal database and Redis addresses.
+3. Build and start all four services:
+
+   ```sh
+   docker compose up --build
+   ```
+
+4. Open [TravelBuddy](http://localhost:5173) and create an account. If port 5173 is occupied, set `FRONTEND_PORT` in the root file and open that port instead.
+
+The frontend serves the production React build and proxies `/api/` to FastAPI on the same origin. Only the frontend publishes a host port. PostgreSQL and Redis start first. FastAPI applies the account and trip schema and checks database access, Redis connectivity, and provider configuration at `/ready`. Compose starts the frontend after the backend is healthy. Provider credentials are injected into the backend at runtime. Keep the root `.env` private.
+
+Use `docker compose ps` to check service health and `docker compose logs backend` to diagnose startup failures. Use `docker compose down` to stop the stack. Named volumes retain PostgreSQL accounts and saved trips, and Redis session and cache data, across restarts. The PostgreSQL image uses the initial password when it creates the volume. Rotate an existing database user's password in PostgreSQL before updating the root file.
+
 ## Architecture
 
 The React app in `frontend/` sends the trip form and chat messages to
@@ -35,7 +53,7 @@ flowchart LR
 - `backend/main.py` validates requests, loads backend configuration, and
   serves the API.
 - `backend/auth.py` manages sign-up, sign-in, bearer tokens, rate limits, and
-  chat session ownership. The account file stores salted password hashes.
+  chat session ownership. PostgreSQL stores salted password hashes.
 - `backend/agent.py` coordinates Bedrock, travel searches, and budget estimates.
   `backend/prompt.py` defines the agent's instructions.
 - `backend/tools.py` calls the providers and normalizes their results.
@@ -136,11 +154,12 @@ Keep real credentials out of Git and out of Vite variables. The API loads
 `backend/.env` without overriding existing process environment variables.
 Use a local Redis URL when running outside Render's private network.
 
-In the frontend, select **Create an account**, then sign in with the
-username and password you chose. The API creates `backend/login.json` on
-the first sign-up and stores usernames with salted password hashes. Git
-ignores the file. To use a different writable path, set
-`TRAVEL_ACCOUNTS_FILE` and keep that file outside Git.
+Set `DATABASE_URL` in the backend environment to your PostgreSQL connection string.
+Before starting the API, run `python backend/database.py` from the project root.
+It creates the three tables and imports existing salted hashes from `backend/login.json`
+(or `TRAVEL_ACCOUNTS_FILE`) in one transaction. Pause legacy signups during cutover.
+Sign in through the frontend as usual. Authenticated endpoints under `/api/me`
+in Swagger (`/docs`) support saved plans and preferences.
 
 For local development without Redis, set `TRAVEL_AUTH_STORE=memory` in
 `backend/.env` and restart the API. Use one backend worker. Accounts
@@ -174,7 +193,7 @@ starting or building Vite if you use a different address.
 ## API endpoints
 
 - `GET /health` checks the HTTP process without contacting providers.
-- `GET /ready` returns HTTP 200 when the account file location is accessible,
+- `GET /ready` returns HTTP 200 when the PostgreSQL users table is accessible,
   provider configuration is present, and Redis responds. It returns HTTP 503
   with the failed check names when a dependency is unavailable. Local memory
   mode reports Redis as skipped. The check makes no paid provider calls and
@@ -257,8 +276,7 @@ The second command writes JSON and Markdown reports to `testing/reports/`.
   `python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port "$PORT"`.
   Configure the provider keys, AWS credentials, `AWS_REGION`,
   `BEDROCK_MODEL_ID`, `REDIS_URL`, and `CORS_ORIGINS` on the backend.
-  Set `TRAVEL_AUTH_STORE=redis` and point `TRAVEL_ACCOUNTS_FILE` to a path on
-  a persistent writable volume. Run one backend worker with file-based accounts.
+  Set `TRAVEL_AUTH_STORE=redis` and configure `DATABASE_URL`. Run the database migration before deployment.
   Serve the frontend and API over HTTPS.
   Open `/docs` on that deployed backend and try `POST /api/flights` with
   `source` set to `DEL`, `destination` set to `BOM`, `trip_type` set to
@@ -384,7 +402,7 @@ credentials, and raw exception messages.
 - Saved search details cover the latest chat search of each type in the same
   session. Standalone search endpoints return results directly. Local
   memory mode retains history and search results until expiry or restart.
-- My Trips is a placeholder.
+- My Trips displays the itineraries saved from Chat Planner by the signed-in account.
 
 ## Implementation and attribution
 

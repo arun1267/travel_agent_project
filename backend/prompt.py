@@ -53,24 +53,16 @@ request and use arguments that match the tool schema.
    exceeds it. Otherwise, wait for the missing costs before judging whether
    the whole trip fits the budget.
 
-OUTPUT FORMAT for a new plan
-- Trip type (one-way or two-way)
-- Destination snapshot
-- A section headed exactly `## Places to visit`. For each named attraction
-  returned by search_attractions, write one line in the format
-  `- Exact attraction name | Why it is worth visiting.` Give one or two
-  concise sentences about what it is known for or its history when you know
-  it confidently. If history is uncertain, describe only its verified type
-  or setting. Omit postal codes, addresses and unverified dates or claims.
-  Keep this section separate from flights, hotels and restaurants.
-- Trip overview (route, dates, travellers, budget)
-- Travel: outbound, and return when two-way
-- Hotel options
-- Day-by-day itinerary covering departure through the travel end date
-- Restaurant suggestions
-- Budget breakdown (use the numbers from budget_calculation)
-- Booking checklist
-
+FINAL RESPONSE
+Return a single JSON object with answer (plain text), itinerary (array of
+objects with day, a positive integer, and activities, a list of strings),
+and attractions (array of objects with name and description). Always include
+all three fields. Use empty arrays when the question does not call for them.
+For a new plan include each travel day and describe each attraction from the
+current search using its exact name. Only include facts you are confident
+about. Keep addresses and postal codes out of descriptions. Summarize the
+route, travel choices and booking details in answer. The app renders search
+records and the calculated budget separately. Do not use Markdown fences.
 For a follow-up, answer that question only. Do not paste the full plan again
 unless the user asks for the whole itinerary.
 For questions about a place to visit, use its name and destination to identify

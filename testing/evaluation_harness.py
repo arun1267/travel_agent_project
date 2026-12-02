@@ -142,7 +142,7 @@ class ScriptedBedrock:
             return {"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": content}}}
         return {
             "stopReason": "end_turn",
-            "output": {"message": {"role": "assistant", "content": [{"text": _answer_for(self.case)}]}},
+            "output": {"message": {"role": "assistant", "content": [{"text": json.dumps({"answer": _answer_for(self.case), "itinerary": [], "attractions": []})}]}},
         }
 
 

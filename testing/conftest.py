@@ -18,7 +18,10 @@ def block_network(monkeypatch):
 
 @pytest.fixture
 def tools():
-    return TravelTools(serpapi_key="test-serpapi", geoapify_key="test-geoapify", apify_token="test-apify")
+    instance = TravelTools(serpapi_key="test-serpapi", geoapify_key="test-geoapify", apify_token="test-apify")
+
+    instance.cache.client = Mock(get=Mock(return_value=None))
+    return instance
 
 
 @pytest.fixture

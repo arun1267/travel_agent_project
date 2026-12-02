@@ -4,12 +4,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-from tools import DestinationNotFound, SearchUnavailable
+from tools import DomesticDestinationError, DestinationNotFound, SearchUnavailable
 
 
 def test_attraction_includes_maps_link(tools, http_get, response):
     http_get.side_effect = [
-        response({"results": [{"lat": 15.5, "lon": 73.8, "formatted": "Goa, India"}]}),
+        response({"results": [{"lat": 15.5, "lon": 73.8, "formatted": "Goa, India", "country_code": "in", "country": "India"}]}),
         response({"features": [{"properties": {"name": "Fort Aguada", "formatted": "Sinquerim, Goa"}}]}),
     ]
     place = tools.search_attractions("Goa")["attractions"][0]
@@ -32,6 +32,33 @@ def test_resolve_airport_code(tools, place, expected):
 def test_unknown_airport(tools):
     with pytest.raises(ValueError, match="Could not identify an airport"):
         tools.resolve_airport_code("No Airport Exists In This Test City")
+
+
+@pytest.mark.parametrize("method, kwargs", [
+    ("search_hotels", {"destination": "London", "check_in_date": "2030-01-10", "check_out_date": "2030-01-12"}),
+    ("search_restaurants", {"destination": "London"}),
+    ("search_attractions", {"destination": "London"}),
+])
+def test_non_indian_destinations_are_rejected_before_provider_calls(tools, http_get, http_post, response, method, kwargs):
+    http_get.return_value = response({
+        "results": [{
+            "lat": 51.5,
+            "lon": -0.1,
+            "formatted": "London, United Kingdom",
+            "country_code": "gb",
+            "country": "United Kingdom",
+        }]
+    })
+    with pytest.raises(DomesticDestinationError, match="within India only"):
+        getattr(tools, method)(**kwargs)
+    http_get.assert_called_once()
+    http_post.assert_not_called()
+
+
+def test_non_indian_flight_route_is_rejected(tools, http_post):
+    with pytest.raises(ValueError, match="domestic routes within India"):
+        tools.search_flights("London", "Delhi", "2030-01-10")
+    http_post.assert_not_called()
 
 
 def flight(price, origin="DEL", destination="BOM"):
@@ -80,14 +107,17 @@ def test_round_trip_limits_and_price_order(tools, http_post, response):
 
 
 def test_hotel_parsing_and_sorting_use_total_stay_price(tools, http_get, response):
-    http_get.return_value = response({"properties": [
+    http_get.side_effect = [
+        response({"results": [{"lat": 15.5, "lon": 73.8, "formatted": "Goa, India", "country_code": "in", "country": "India"}]}),
+        response({"properties": [
         {"name": "Low nightly price", "rate_per_night": {"extracted_lowest": 1000},
          "total_rate": {"extracted_lowest": 5000}},
         {"name": "Unknown total", "total_rate": {"extracted_lowest": "unknown"}},
         {"name": "Low total", "rate_per_night": {"extracted_lowest": 1500, "lowest": "₹1,500"},
          "total_rate": {"extracted_lowest": 3000}, "overall_rating": 4.5,
          "link": "https://example.test/hotel"},
-    ]})
+        ]}),
+    ]
     hotels = tools.search_hotels("Goa", "2030-01-10", "2030-01-12")["hotels"]
     assert [row["total_price"] for row in hotels] == [3000, 5000, None]
     assert hotels[0]["nightly_price"] == 1500
@@ -189,9 +219,12 @@ def test_dispatch_rejects_invalid_arguments(tools, http_get, http_post, name, ar
 def test_transient_http_errors_recover_with_backoff(tools, http_get, response, monkeypatch):
     sleep = Mock()
     monkeypatch.setattr("tools.time.sleep", sleep)
-    http_get.side_effect = [requests.ReadTimeout(), response({}, 503), response({})]
+    http_get.side_effect = [
+        response({"results": [{"lat": 15.5, "lon": 73.8, "country_code": "in", "country": "India"}]}),
+        requests.ReadTimeout(), response({}, 503), response({}),
+    ]
     assert tools.search_hotels("Goa", "2030-01-10", "2030-01-12")["hotels"] == []
-    assert http_get.call_count == 3
+    assert http_get.call_count == 4
     assert [call.args for call in sleep.call_args_list] == [(0.5,), (1.0,)]
     assert http_get.call_args.kwargs["timeout"] == (3, 8)
 
@@ -199,26 +232,34 @@ def test_transient_http_errors_recover_with_backoff(tools, http_get, response, m
 def test_timeout_exhaustion_and_permanent_error(tools, http_get, response, monkeypatch):
     sleep = Mock()
     monkeypatch.setattr("tools.time.sleep", sleep)
-    http_get.side_effect = requests.ConnectTimeout("private URL")
+    http_get.side_effect = [
+        response({"results": [{"lat": 15.5, "lon": 73.8, "country_code": "in", "country": "India"}]}),
+        requests.ConnectTimeout("private URL"),
+        requests.ConnectTimeout("private URL"),
+        requests.ConnectTimeout("private URL"),
+    ]
     with pytest.raises(SearchUnavailable, match="temporarily unavailable") as error:
         tools.search_hotels("Goa", "2030-01-10", "2030-01-12")
     assert "private URL" not in str(error.value)
-    assert http_get.call_count == 3
+    assert http_get.call_count == 4
     assert sleep.call_count == 2
 
     http_get.reset_mock(side_effect=True)
     sleep.reset_mock()
-    http_get.return_value = response({}, 401)
+    http_get.side_effect = [
+        response({"results": [{"lat": 15.5, "lon": 73.8, "country_code": "in", "country": "India"}]}),
+        response({}, 401),
+    ]
     with pytest.raises(SearchUnavailable):
         tools.search_hotels("Goa", "2030-01-10", "2030-01-12")
-    http_get.assert_called_once()
+    assert http_get.call_count == 2
     sleep.assert_not_called()
 
 
 def test_empty_flight_and_place_searches(tools, http_get, http_post, response):
     http_post.return_value = response([])
     http_get.side_effect = [
-        response({"results": [{"lat": 15.5, "lon": 73.8}]}),
+        response({"results": [{"lat": 15.5, "lon": 73.8, "country_code": "in", "country": "India"}]}),
         response({"features": []}),
         response({"results": []}),
     ]

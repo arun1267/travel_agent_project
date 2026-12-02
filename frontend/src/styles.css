@@ -205,3 +205,67 @@ button { cursor: pointer; }
 .sign-in-card .auth-switch { background: white; color: #1769e8; }
 .account-actions { display: flex; justify-content: flex-end; padding: 0 0 10px; }
 .account-actions button { background: white; color: #1769e8; }
+.trip-library { max-width: 65rem; margin: 0 auto; padding: clamp(.5rem, 2vw, 2rem) 0 2rem; color: #162547; }
+.trip-library h1 { font-size: clamp(1.9rem, 3vw, 2.6rem); letter-spacing: -.045em; margin: 0 0 1.1rem; }
+.trip-library h2 { margin: 0 0 1rem; font-size: 1.15rem; letter-spacing: -.025em; }
+.trip-library p { line-height: 1.55; overflow-wrap: anywhere; }
+.trip-library [role=status]:empty { margin: 0; }
+.current-itinerary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.2rem; padding: clamp(1.25rem, 3vw, 2.25rem); border-radius: 18px; background: linear-gradient(90deg, #10274cf2, #10274cc9 55%, #10274c95), url('/travel-sign-in.jpg') center 52% / cover; color: white; margin-bottom: 1.25rem; }
+.current-itinerary span { font-size: .83rem; font-weight: 600; color: #e0edff; }
+.current-itinerary h2 { font-size: clamp(1.65rem, 3vw, 2.2rem); margin: .3rem 0 0; }
+.current-itinerary p { margin: .35rem 0 0; }
+.library-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.library-card { background: #fff; border: 1px solid #dce4f0; border-radius: 16px; padding: clamp(1rem, 2vw, 1.6rem); box-shadow: 0 4px 16px #20385c08; min-width: 0; }
+.saved-plans { grid-row: span 2; }
+.library-card > p { margin-bottom: 0; color: #51617a; }
+.trip-library summary { cursor: pointer; }
+.saved-itinerary { border-top: 1px solid #e3eaf4; padding: .8rem 0; }
+.saved-itinerary:last-child { padding-bottom: 0; }
+.saved-itinerary > summary { list-style: none; display: flex; align-items: center; gap: .8rem; font-weight: 650; overflow-wrap: anywhere; }
+.saved-itinerary > summary::-webkit-details-marker { display: none; }
+.saved-itinerary > summary::after { content: ''; margin-left: auto; width: .5rem; height: .5rem; flex-shrink: 0; border: solid #586983; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.saved-itinerary[open] > summary::after { transform: rotate(225deg); }
+.destination-mark { display: grid; place-items: center; height: 2.6rem; width: 2.6rem; flex-shrink: 0; background: #edf3ff; color: #235fbd; border-radius: 12px; font-size: 1.4rem; }
+.saved-itinerary small { display: block; margin-top: .2rem; font-weight: 400; color: #54647a; }
+.trip-library form, .trip-library label { display: grid; gap: .5rem; }
+.trip-library form { gap: .85rem; }
+.saved-itinerary form { margin-top: 1rem; }
+.trip-library label { font-size: .89rem; font-weight: 600; }
+.trip-library input { width: 100%; min-width: 0; border: 1px solid #bdcadd; border-radius: 8px; padding: .65rem .8rem; font: inherit; font-weight: 400; }
+.trip-library button { justify-self: start; padding: .68rem 1rem; background: #165fc5; color: white; border: 0; border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer; }
+.current-itinerary button { color: #164a96; background: white; }
+.trip-library button:hover { filter: brightness(.94); }
+.trip-library button:disabled { opacity: .6; cursor: wait; }
+.trip-library :focus-visible { outline: 3px solid #4285ef; outline-offset: 3px; }
+@media (max-width: 800px) { .library-grid { grid-template-columns: 1fr; } .saved-plans { grid-row: auto; } }
+
+
+.planner-save { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .75rem 1rem; }
+.planner-save button { background: #165fc5; color: white; font: inherit; font-weight: 650; padding: .65rem 1rem; border: 0; border-radius: 9px; cursor: pointer; }
+.planner-save button:disabled { background: #e7eff9; color: #284b72; cursor: default; }
+.plan-card { margin-top: 1rem; padding: 1.15rem; border: 1px solid #d5dfed; border-radius: 12px; background: linear-gradient(145deg,#f2f7ff,white 58%); overflow-wrap: anywhere; }
+.plan-card h3 { margin: 0 0 .45rem; font-size: 1.3rem; }
+.plan-card > p { margin: .2rem 0; color: #455875; }
+.plan-card > details { margin-top: .9rem; padding-top: .75rem; border-top: 1px solid #dce4f0; }
+.plan-card summary { color: #184e96; font-weight: 600; padding: .3rem 0; }
+.plan-card form { margin-top: 1rem; }
+
+.trip-library .plan-card { padding: 1rem; background: white; }
+.trip-library .plan-card .results-panel { max-height: none; overflow: visible; }
+.trip-library .plan-card .tabs {
+  flex-flow: row nowrap;
+  overflow-x: auto;
+  gap: .45rem;
+  padding: .25rem;
+}
+.trip-library .plan-card .tabs button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: .6rem .85rem;
+  font-size: .875rem;
+  border: 1px solid #dbe5f6;
+  border-radius: 2rem;
+  background: #f0f4fc;
+  color: #284362;
+}
+.trip-library .plan-card .tabs button.selected { background: #165fc5; color: white; }

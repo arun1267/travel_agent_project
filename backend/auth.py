@@ -2,13 +2,9 @@
 
 import hashlib
 import hmac
-import json
 import os
 import secrets
 from functools import lru_cache
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-from threading import Lock
 
 import redis
 from fastapi import Depends, HTTPException, Request, Response
@@ -18,6 +14,7 @@ from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from redis.retry import Retry
 
+from database import account_connection
 from local_auth_store import LocalAuthStore
 
 
@@ -29,7 +26,6 @@ if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
 return {count, redis.call('TTL', KEYS[1])}
 """
 bearer = HTTPBearer(auto_error=False)
-accounts_lock = Lock()
 
 
 class LoginRequest(BaseModel):
@@ -40,37 +36,6 @@ class LoginRequest(BaseModel):
 class SignupRequest(LoginRequest):
     username: str = Field(min_length=3, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=12, max_length=256)
-
-
-# Find the file used to store registered accounts.
-def accounts_path() -> Path:
-    return Path(os.getenv("TRAVEL_ACCOUNTS_FILE") or Path(__file__).with_name("login.json"))
-
-
-# Read saved accounts or start with an empty collection if the file is missing.
-def load_accounts(path):
-    try:
-        accounts = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    if not isinstance(accounts, dict):
-        raise ValueError("Invalid login file")
-    return accounts
-
-
-# Write accounts to a temporary file before replacing the saved copy.
-def save_accounts(path, accounts):
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
-            temporary = Path(file.name)
-            json.dump(accounts, file, indent=2)
-            file.flush()
-            os.fsync(file.fileno())
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 # Select Redis or local memory for storing login information.
@@ -126,16 +91,13 @@ def signup(payload: SignupRequest, request: Request, client=Depends(get_auth_sto
     username = payload.username.lower()
     salt = secrets.token_bytes(16)
     record = [salt.hex(), hash_password(payload.password, salt).hex()]
-    try:
-        with accounts_lock:
-            path = accounts_path()
-            accounts = load_accounts(path)
-            if username in accounts:
-                raise HTTPException(409, "That username is already taken.")
-            accounts[username] = record
-            save_accounts(path, accounts)
-    except (OSError, ValueError) as error:
-        raise HTTPException(503, "The login file is temporarily unavailable.") from error
+    with account_connection() as conn:
+        result = conn.execute(
+            "INSERT INTO users (username, password_salt, password_hash) VALUES (%s,%s,%s) "
+            "ON CONFLICT (username) DO NOTHING RETURNING id", (username, *record)
+        ).fetchone()
+        if result is None:
+            raise HTTPException(409, "That username is already taken.")
 
 
 # Check the login details and issue a token.
@@ -145,8 +107,10 @@ def login(payload: LoginRequest, request: Request, response: Response, client=De
     rate_limit(client, f"login:address:{digest(address)}", 10)
     rate_limit(client, f"login:account:{digest(username)}", 5)
     try:
-        with accounts_lock:
-            record = load_accounts(accounts_path()).get(username)
+        with account_connection() as conn:
+            record = conn.execute(
+                "SELECT password_salt,password_hash FROM users WHERE username=%s", (username,)
+            ).fetchone()
         salt, expected = (
             (bytes.fromhex(record[0]), bytes.fromhex(record[1]))
             if record is not None else (bytes(16), bytes(64))
@@ -154,7 +118,7 @@ def login(payload: LoginRequest, request: Request, response: Response, client=De
         if len(salt) != 16 or len(expected) != 64:
             raise ValueError("Invalid password record")
     except (OSError, KeyError, TypeError, IndexError, ValueError) as error:
-        raise HTTPException(503, "The login file is temporarily unavailable.") from error
+        raise HTTPException(503, "The account database is temporarily unavailable.") from error
     actual = hash_password(payload.password, salt)
     if not hmac.compare_digest(actual, expected) or record is None:
         raise HTTPException(401, "Invalid username or password.", headers={"WWW-Authenticate": "Bearer"})

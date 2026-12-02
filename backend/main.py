@@ -4,7 +4,7 @@ from datetime import date
 from functools import lru_cache
 import os
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -15,8 +15,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from redis.exceptions import RedisError
 
+from travel_response import Attractions, Budget, Day, Flights, Hotels, Restaurants, Results
+from trips import router as trips_router
 from agent import TravelAgent
-from auth import accounts_path, chat_session, get_auth_store, limit_api, load_accounts, login, logout, signup
+from database import account_connection
+from auth import chat_session, get_auth_store, limit_api, login, logout, signup
 from flight_view import flight_view
 from log import log_event, track_request
 from memory import TravelMemory
@@ -31,12 +34,13 @@ from tools import (
 
 load_dotenv(Path(__file__).with_name(".env"))
 app = FastAPI(title="TravelBuddy API")
+app.include_router(trips_router)
 
 allowed_origins = os.getenv("CORS_ORIGINS") or "http://localhost:5173,http://127.0.0.1:5173"
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in allowed_origins.split(",") if origin.strip()],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=["Retry-After"],
 )
@@ -102,9 +106,10 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     session_id: str
     answer: str
-    results: dict[str, dict[str, Any] | None]
+    results: Results
+    itinerary: list[Day] = Field(default_factory=list)
     notices: list[str]
-    budget: dict[str, Any] | None
+    budget: Budget | None
     outcome: Literal["success", "partial", "error"]
 
 
@@ -148,7 +153,7 @@ def run_search(method, **kwargs):
             result = getattr(get_tools(), method)(**kwargs)
         except DestinationNotFound:
             metrics.outcome = "empty"
-            return {"destination": kwargs["destination"], "restaurants": [],
+            return {"destination": kwargs["destination"], method.removeprefix("search_"): [],
                     "notice": "The map search found no matching destination."}
         except FlightProviderConfigurationError as error:
             raise HTTPException(503, str(error)) from error
@@ -180,10 +185,10 @@ def readiness():
         "accounts": False,
     }
     try:
-        path = accounts_path()
-        load_accounts(path)
-        checks["accounts"] = path.parent.is_dir() and os.access(path.parent, os.W_OK)
-    except (OSError, ValueError):
+        with account_connection() as conn:
+            conn.execute("SELECT id FROM users LIMIT 0")
+        checks["accounts"] = True
+    except HTTPException:
         pass
 
     if os.getenv("TRAVEL_AUTH_STORE") != "memory":
@@ -245,7 +250,7 @@ def restaurants(request: RestaurantSearch):
 
 
 # Check the chat session and pass the message and trip details to the agent.
-@app.post("/api/chat", response_model=ChatResponse)
+@app.post("/api/chat", response_model=ChatResponse, response_model_exclude_unset=True)
 def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(get_auth_store)):
     session_id = chat_session(client, user, request.session_id)
     # Validate the request before constructing clients or invoking providers.
@@ -265,7 +270,19 @@ def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(ge
             "total_budget": trip.budget,
         }
     response = agent.chat_with_results(message, f"{user}:{session_id}", budget_inputs=budget_inputs)
-    result = response["results"].get("flights")
-    if result:
-        response["results"]["flights"] = flight_view(result)
+    schemas = {"flights": Flights, "hotels": Hotels, "restaurants": Restaurants, "attractions": Attractions}
+    for category, result in response["results"].items():
+        if result is None:
+            continue
+        try:
+            public = flight_view(result) if category == "flights" else result
+            response["results"][category] = schemas[category].model_validate(public)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            log_event("search_failed", operation=category, error_code="invalid_provider_response")
+            response["results"][category] = None
+            notice = f"The {category} results could not be displayed."
+            response["notices"].append(notice)
+            response["answer"] += "\n\n" + notice
+            if response["outcome"] == "success":
+                response["outcome"] = "partial"
     return {**response, "session_id": session_id}

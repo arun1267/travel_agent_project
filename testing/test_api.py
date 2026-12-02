@@ -81,10 +81,10 @@ def test_local_chat_follow_up_retains_flight_fare(client, monkeypatch, tools):
             }}},
         ]}}},
         {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [
-            {"text": "I found a flight."},
+            {"text": '{"answer": "I found a flight.", "itinerary": [], "attractions": []}'},
         ]}}},
         {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [
-            {"text": "The saved fare is ₹4,200 per person."},
+            {"text": '{"answer": "The saved fare is \\u20b94,200 per person.", "itinerary": [], "attractions": []}'},
         ]}}},
     ]
     first = client.post("/api/chat", json={"message": "Find flights from Hyderabad to Goa."})
@@ -121,10 +121,16 @@ def test_readiness_checks_dependencies(
     monkeypatch.setenv("APIFY_TOKEN", "" if missing_provider else "private-test-token")
     monkeypatch.setenv("SERPAPI_KEY", "private-test-token")
     monkeypatch.setenv("GEOAPIFY_KEY", "private-test-token")
-    path = tmp_path / "login.json"
-    monkeypatch.setenv("TRAVEL_ACCOUNTS_FILE", str(path))
-    if bad_accounts:
-        path.write_text("invalid JSON", encoding="utf-8")
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+
+    def readiness_connection():
+        if bad_accounts:
+            raise HTTPException(503, "Account database unavailable.")
+        return nullcontext(Mock())
+
+    monkeypatch.setattr("main.account_connection", readiness_connection)
     monkeypatch.setattr("main.get_auth_store", lambda: auth_store)
     auth_store.ping.return_value = True
     if redis_down:
@@ -239,8 +245,27 @@ def test_chat_handles_agent_startup_failure(client, agent_factory):
 
 
 def test_signup_login_and_logout(client, monkeypatch, agent_factory, tmp_path):
-    account_file = tmp_path / "login.json"
-    monkeypatch.setenv("TRAVEL_ACCOUNTS_FILE", str(account_file))
+    import sqlite3
+    from contextlib import contextmanager
+
+    accounts = tmp_path / "accounts.db"
+    class TestConnection(sqlite3.Connection):
+        def execute(self, query, parameters=()):
+            return super().execute(query.replace("%s", "?"), parameters)
+
+    @contextmanager
+    def connect():
+        connection = sqlite3.connect(accounts, factory=TestConnection)
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    with connect() as conn:
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, "
+                     "password_salt TEXT, password_hash TEXT)")
+    monkeypatch.setattr("auth.account_connection", connect)
     store = LocalAuthStore()
     store.set(f"travel:session:{digest('alice')}:trip-1", "1", ex=60)
     monkeypatch.setitem(app.dependency_overrides, get_auth_store, lambda: store)
@@ -256,7 +281,9 @@ def test_signup_login_and_logout(client, monkeypatch, agent_factory, tmp_path):
     assert "too short" not in invalid.text
     assert client.post("/api/auth/signup", json=credentials).status_code == 201
     assert client.post("/api/auth/signup", json={**credentials, "username": "alice"}).status_code == 409
-    assert "test password" not in account_file.read_text(encoding="utf-8")
+    with connect() as conn:
+        stored_hash = conn.execute("SELECT password_hash FROM users").fetchone()[0]
+    assert len(bytes.fromhex(stored_hash)) == 64
     assert client.post("/api/auth/login", json={"username": "alice", "password": "wrong"}).status_code == 401
     result = client.post("/api/auth/login", json={"username": "alice", "password": "test password"})
     assert result.status_code == 200
@@ -303,12 +330,14 @@ def test_individual_searches_skip_bedrock(client, agent_factory, tools, http_get
             {"airline": "Unknown carrier", "departureAirport": "MAA", "arrivalAirport": "HYD"},
         ]},
     ])
+    hyderabad = {"results": [{"lat": 17, "lon": 78, "country_code": "in"}]}
     http_get.side_effect = [
+        response(hyderabad),
         response({"properties": [
             {"name": "Test Hotel", "link": "javascript:alert(1)"},
             {"name": "Property Website", "link": "https://hotel.example/"},
         ]}),
-        response({"results": [{"lat": 17, "lon": 78}]}),
+        response(hyderabad),
         response({"features": [{"properties": {"name": "Test Restaurant"}}]}),
     ]
     start = date.today() + timedelta(days=1)
@@ -360,3 +389,23 @@ def test_flight_search_resolves_supported_city_and_reports_unknown_city(
     assert result.status_code == 422
     assert "Could not identify an airport" in result.json()["detail"]
     http_post.assert_called_once()
+
+
+def test_invalid_hotel_payload_preserves_other_categories(client, agent_factory):
+    agent_factory.return_value.chat_with_results.return_value = {
+        "answer": "Here is your trip.", "notices": [], "outcome": "success", "budget": None,
+        "results": {
+            "flights": {"source": "DEL", "destination": "GOI", "trip_type": "one_way",
+                       "search_mode": "one_way", "departure_date": "2030-01-10",
+                       "currency": "INR", "options": [{"price": 3000}]},
+            "hotels": {"destination": "Goa", "hotels": [{"nightly_price": {"invalid": True}}]},
+            "attractions": {"destination": "Goa", "attractions": [{"name": "Fort Aguada"}]},
+        },
+    }
+    response = client.post("/api/chat", json={"message": "Plan a Goa trip"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["outcome"] == "partial" and data["notices"]
+    assert data["results"]["hotels"] is None
+    assert data["results"]["flights"]["outbound"]["options"][0]["price"] == 3000
+    assert data["results"]["attractions"]["attractions"][0]["name"] == "Fort Aguada"

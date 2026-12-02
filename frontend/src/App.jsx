@@ -1,37 +1,12 @@
+import MyTrips from "./components/MyTrips";
 import { useRef, useState } from "react";
 import Sidebar from "./components/Sidebar.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
 import ResultsPanel from "./components/ResultsPanel.jsx";
-import { sendChatMessage, signIn, signOut, signUp } from "./services/chatService.js";
+import { accountRequest, sendChatMessage, signIn, signOut, signUp } from "./services/chatService.js";
 import "./styles.css";
 
 const welcomeMessage = { id: "welcome", role: "assistant", content: "Great! I can help plan your trip. Fill in the details below to get started." };
-
-function placesReply(result, answer) {
-  const places = new Map();
-  for (const place of result?.attractions || []) {
-    const name = place.name?.trim();
-    if (name) places.set(name.toLowerCase(), name);
-  }
-  if (!places.size) {
-    return result === null
-      ? "Places to visit are temporarily unavailable."
-      : "No places to visit were returned for this trip. You can ask me to search again.";
-  }
-  const section = answer.split(/^## Places to visit\s*$/im)[1]?.split(/^#{1,3} /m)[0] || "";
-  const descriptions = new Map();
-  for (const line of section.split("\n")) {
-    const match = line.match(/^\s*[-*]\s+(.+?)\s*\|\s*(.+)$/);
-    if (!match) continue;
-    const key = match[1].replace(/\*/g, "").trim().toLowerCase();
-    const description = match[2].replace(/\b[1-9]\d{5}\b/g, "").trim();
-    if (description) descriptions.set(key, description);
-  }
-  return ["Places to visit", ...Array.from(places, ([key, name]) => {
-    const description = descriptions.get(key);
-    return description ? `• ${name} — ${description}` : `• ${name}`;
-  })].join("\n\n");
-}
 
 export default function App() {
   const [token, setToken] = useState(null);
@@ -110,6 +85,26 @@ export default function App() {
   );
 }
 
+function SaveItinerary({ token, plan, onExpired }) {
+  const [state, setState] = useState("ready");
+  async function save() {
+    setState("saving");
+    try {
+      await accountRequest(token, "plans", "POST", plan);
+      setState("saved");
+    } catch (error) {
+      if (error.status === 401) onExpired();
+      else setState("error");
+    }
+  }
+  return <div className="planner-save">
+    <button type="button" disabled={state === "saving" || state === "saved"} onClick={save}>
+      {state === "saved" ? "Saved to My Trips" : state === "saving" ? "Saving…" : "Save itinerary"}
+    </button>
+    {state === "error" && <span role="alert">Couldn’t save this plan. Please try again.</span>}
+  </div>;
+}
+
 function Planner({ token, onSignOut, onExpired }) {
   const [activePage, setActivePage] = useState("chat");
   const [activeTab, setActiveTab] = useState("flights");
@@ -118,6 +113,8 @@ function Planner({ token, onSignOut, onExpired }) {
   const [loading, setLoading] = useState(false);
   const [trip, setTrip] = useState(null);
 
+  const [saveVersion, setSaveVersion] = useState(0);
+  const [planSummary, setPlanSummary] = useState("");
   const sessionId = useRef(null);
   const pending = useRef(false);
 
@@ -137,6 +134,7 @@ function Planner({ token, onSignOut, onExpired }) {
     if (pending.current) return;
     sessionId.current = null;
     setTrip(null);
+    setPlanSummary("");
     setData({});
     setActiveTab("flights");
     setMessages([welcomeMessage]);
@@ -150,25 +148,31 @@ function Planner({ token, onSignOut, onExpired }) {
     try {
       const response = await sendChatMessage(
         token,
-        tripDetails ? "Plan this trip. Search for flights, accommodation when applicable, restaurants, and places to visit. Include a Places to visit section with a brief explanation of why each sight is known." : message,
+        tripDetails ? "Plan this trip. Search for flights, accommodation when applicable, restaurants, and places to visit. Include a day-by-day itinerary and attractions with a brief explanation of why each sight is known." : message,
         tripDetails ? null : sessionId.current,
         tripDetails
       );
       sessionId.current = response.session_id;
       const results = response.results;
-      const showPlaces = response.outcome !== "error" && (
-        tripDetails || (!data.destination && results.flights)
-      );
-      const content = showPlaces ? placesReply(results.attractions, response.answer) : response.answer;
+      const content = response.answer;
       setMessages((old) => [...old, { id: `${Date.now()}-assistant`, role: "assistant", content }]);
-      if (tripDetails && response.outcome !== "error") setTrip(tripDetails);
-      setData((old) => {
-        const destination = results.flights?.destination || tripDetails?.to ||
-          results.attractions?.place_snapshot?.city || results.hotels?.destination ||
-          results.restaurants?.destination || old.destination;
-        const replace = tripDetails || (results.flights && old.destination && destination !== old.destination);
-        return { ...(replace ? {} : old), ...results, destination };
-      });
+      if (response.outcome === "error") {
+        if (tripDetails) { setData({}); setTrip(null); setPlanSummary(""); }
+        else if (Object.keys(results).length) setData(old => ({ ...old, ...results }));
+        return;
+      }
+      const fetched = { ...results };
+      if (response.itinerary?.length) fetched.itinerary = response.itinerary;
+      if (response.budget) fetched.budget = response.budget;
+      const destination = tripDetails?.to || fetched.flights?.destination || fetched.hotels?.destination ||
+        fetched.restaurants?.destination || fetched.attractions?.destination || fetched.attractions?.place_snapshot?.city;
+      const replace = Boolean(tripDetails || (destination && destination !== data.destination));
+      if (replace || Object.keys(fetched).length) {
+        setData({ ...(replace ? {} : data), ...fetched, destination: destination || data.destination });
+        if (replace) setTrip(tripDetails);
+        setPlanSummary(response.answer);
+        setSaveVersion(value => value + 1);
+      }
     } catch (error) {
       if (error.status === 401) {
         onExpired();
@@ -191,14 +195,13 @@ function Planner({ token, onSignOut, onExpired }) {
         {activePage === "chat" ? (
           <div className="dashboard">
             <ChatPanel messages={messages} loading={loading} trip={trip} onSend={handleSend} onPlanTrip={handlePlanTrip} onReset={handleReset} />
-            <ResultsPanel data={data} loading={loading} activeTab={activeTab} setActiveTab={setActiveTab} onAsk={handleSend} />
+            <ResultsPanel saveAction={!loading && data.destination && ["flights", "hotels", "restaurants", "attractions"].some(key => data[key]) &&
+              <SaveItinerary key={saveVersion} token={token} onExpired={onExpired}
+                plan={{ destination: data.destination, itinerary: { trip, results: data, summary: planSummary } }} />}
+              data={data} loading={loading} activeTab={activeTab} setActiveTab={setActiveTab} onAsk={handleSend} />
           </div>
         ) : (
-          <section className="placeholder-page">
-            <h1>My Trips</h1>
-            <p>This section is ready for the next development step. Select Chat Planner to return to your travel assistant.</p>
-            <button onClick={() => setActivePage("chat")}>Back to Chat Planner</button>
-          </section>
+          <MyTrips token={token} onExpired={onExpired} />
         )}
       </main>
     </div>

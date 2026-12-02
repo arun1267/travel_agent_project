@@ -11,6 +11,7 @@ import airportsdata
 import requests
 from pydantic import ValidationError
 
+from reliability import ProviderGate, SearchCache, SearchUnavailable
 from log import log_event, track_operation
 from tool_arguments import TOOL_ARGUMENTS, InvalidToolArguments
 
@@ -51,10 +52,6 @@ def public_link(value: Any) -> str | None:
     return value
 
 
-class SearchUnavailable(RuntimeError):
-    """A provider could not complete the search."""
-
-
 class FlightProviderConfigurationError(SearchUnavailable):
     """A safe flight configuration error to expose through the API."""
 
@@ -65,6 +62,10 @@ class DestinationNotFound(ValueError):
 
 class FlightRouteError(ValueError):
     """The flight route could not be resolved."""
+
+
+class DomesticDestinationError(FlightRouteError):
+    """A non-Indian destination was requested by a domestic-only tool."""
 
 
 class TravelTools:
@@ -106,6 +107,8 @@ class TravelTools:
         self.apify_token = (apify_token or os.getenv("APIFY_TOKEN") or "").strip()
         self.serpapi_key = serpapi_key or os.getenv("SERPAPI_KEY")
         self.geoapify_key = geoapify_key or os.getenv("GEOAPIFY_KEY")
+        self.cache = SearchCache()
+        self.gates = {"SerpApi": ProviderGate(4), "Geoapify": ProviderGate(8), "Apify": ProviderGate(2)}
         self.timeout = timeout
         self.airports = airportsdata.load("IATA")
 
@@ -121,6 +124,20 @@ class TravelTools:
         else:
             provider = "Geoapify"
             operation = "geocode" if url == self.GEOAPIFY_GEOCODE_URL else "places"
+        parameters = {key: value for key, value in params.items() if key not in {"api_key", "apiKey"}}
+
+        def load():
+            with self.gates[provider].enter():
+                data = self._request_json(url, params, provider, operation)
+                field = {"hotels": "properties", "geocode": "results", "places": "features"}[operation]
+                rows = data.get(field, [])
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    raise SearchUnavailable(f"{provider} returned an invalid response.")
+                return {field: rows}
+
+        return self.cache.fetch(operation, parameters, load, dict)
+
+    def _request_json(self, url, params, provider, operation):
         for attempt in range(3):
             try:
                 with track_operation("api_call", provider, operation=operation, attempt=attempt + 1) as details:
@@ -224,6 +241,12 @@ class TravelTools:
         if not results:
             raise DestinationNotFound("The map search found no matching destination.")
         result = results[0]
+        country_code = str(result.get("country_code") or "").casefold()
+        country = str(result.get("country") or "").casefold()
+        if country_code != "in" and country not in {"india", "republic of india"}:
+            raise DomesticDestinationError(
+                "This travel planner supports destinations within India only."
+            )
         return (
             float(result["lat"]),
             float(result["lon"]),
@@ -269,40 +292,55 @@ class TravelTools:
             "currency": currency,
             "maxFlightsPerSearch": 15,
         }
-        with track_operation("api_call", "Apify", operation="flights", attempt=1) as details:
-            try:
-                response = requests.post(
-                    self.APIFY_FLIGHTS_URL,
-                    headers={"Authorization": f"Bearer {self.apify_token}"},
-                    params={"timeout": self.APIFY_RUN_TIMEOUT, "maxTotalChargeUsd": 0.10},
-                    json=payload,
-                    timeout=(3, self.APIFY_RUN_TIMEOUT + 10),
-                )
-                details["http_status"] = response.status_code
-                response.raise_for_status()
-                rows = response.json()
-            except (requests.RequestException, ValueError) as error:
-                status = details.get("http_status")
-                details["error_code"] = f"http_{status}" if status and status >= 400 else type(error).__name__
-                if status == 401:
-                    raise FlightProviderConfigurationError(
-                        "Apify rejected the flight API token. Check APIFY_TOKEN in the backend environment."
-                    ) from None
-                if status == 403:
-                    raise FlightProviderConfigurationError(
-                        "Apify denied access to the flight actor. Check its permissions and account usage."
-                    ) from None
-                raise SearchUnavailable("Apify flight search is temporarily unavailable.") from None
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                details["error_code"] = "invalid_response"
-                raise SearchUnavailable("Apify returned an invalid flight response.")
+        def load():
+            with self.gates["Apify"].enter():
+                return self._request_apify_options(payload, origin, destination)
+
+        return self.cache.fetch("flights", payload, load, list)
+
+    def _request_apify_options(self, payload, origin, destination):
+        for attempt in range(3):
+            with track_operation("api_call", "Apify", operation="flights", attempt=attempt + 1) as details:
+                try:
+                    response = requests.post(
+                        self.APIFY_FLIGHTS_URL,
+                        headers={"Authorization": f"Bearer {self.apify_token}"},
+                        params={"timeout": self.APIFY_RUN_TIMEOUT, "maxTotalChargeUsd": 0.10},
+                        json=payload,
+                        timeout=(3, self.APIFY_RUN_TIMEOUT + 10),
+                    )
+                    details["http_status"] = response.status_code
+                    response.raise_for_status()
+                    rows = response.json()
+                except (requests.RequestException, ValueError) as error:
+                    # A connect timeout precedes submission; a 429 explicitly rejects it.
+                    # Read timeouts and 5xx can follow a billable actor start.
+                    if attempt < 2 and (isinstance(error, requests.ConnectTimeout)
+                                        or details.get("http_status") == 429):
+                        time.sleep(0.5 * 2**attempt)
+                        continue
+                    status = details.get("http_status")
+                    details["error_code"] = f"http_{status}" if status and status >= 400 else type(error).__name__
+                    if status == 401:
+                        raise FlightProviderConfigurationError(
+                            "Apify rejected the flight API token. Check APIFY_TOKEN in the backend environment."
+                        ) from None
+                    if status == 403:
+                        raise FlightProviderConfigurationError(
+                            "Apify denied access to the flight actor. Check its permissions and account usage."
+                        ) from None
+                    raise SearchUnavailable("Apify flight search is temporarily unavailable.") from None
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    details["error_code"] = "invalid_response"
+                    raise SearchUnavailable("Apify returned an invalid flight response.")
+            break
 
         options = []
         for row in rows:
             legs = row.get("segments")
             if not isinstance(legs, list) or not legs or not all(isinstance(leg, dict) for leg in legs):
                 continue
-            if row.get("currency") != currency or not all(
+            if row.get("currency") != payload["currency"] or not all(
                 isinstance(code, str) and self._is_indian_airport(code)
                 for leg in legs for code in (leg.get("departureAirport"), leg.get("arrivalAirport"))
             ):
@@ -418,6 +456,9 @@ class TravelTools:
         currency: str = "INR",
     ) -> dict[str, Any]:
         """Search hotel listings via SerpApi Google Hotels."""
+        # SerpApi's hotel response is not a reliable country boundary. Verify
+        # the destination independently before sending the provider request.
+        self._geocode(destination)
         self._require_key(self.serpapi_key, "SERPAPI_KEY")
         params = {
             "engine": "google_hotels",

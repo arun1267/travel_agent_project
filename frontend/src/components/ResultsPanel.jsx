@@ -73,7 +73,7 @@ function FlightCard({ flight, currency, fareType }) {
   );
 }
 
-function FlightSection({ leg, title, currency }) {
+export function FlightSection({ leg, title, currency }) {
   if (!leg) return null;
   return (
     <section className="result-section">
@@ -138,21 +138,22 @@ function AttractionCard({ place, destination, loading, onAsk }) {
     <article className="stay-card">
       <div className="stay-info">
         <h3>{place.name}</h3>
+        {place.description && <p>{place.description}</p>}
         {place.address && <p>{place.address}</p>}
         {typeof place.opening_hours === "string" && <p>{place.opening_hours}</p>}
       </div>
       <div className="result-links">
         <ExternalLink url={place.website}>Visit website</ExternalLink>
         <ExternalLink url={place.maps_link}>Open Maps</ExternalLink>
-        <button className="book-button" type="button" disabled={loading} onClick={() => onAsk(question)}>
+        {onAsk && <button className="book-button" type="button" disabled={loading} onClick={() => onAsk(question)}>
           Ask about this place
-        </button>
+        </button>}
       </div>
     </article>
   );
 }
 
-export default function ResultsPanel({ data, loading, activeTab, setActiveTab, onAsk }) {
+export default function ResultsPanel({ saveAction, data, loading, activeTab, setActiveTab, onAsk }) {
   const destination = data.destination;
   const result = data[activeTab];
   const items = result?.[activeTab] || [];
@@ -162,6 +163,25 @@ export default function ResultsPanel({ data, loading, activeTab, setActiveTab, o
   return (
     <section className="results-panel" aria-label="Trip results" aria-busy={loading} tabIndex={0}>
       <DestinationHero destination={destination} />
+      {saveAction}
+      {data.itinerary?.length > 0 && <section className="result-section">
+        <h2>Day-by-day itinerary</h2>
+        {data.itinerary.map(({ day, activities }, index) => <div key={index}>
+          <h3>Day {day}</h3>
+          <ul>{activities.map((activity, i) => <li key={i}>{activity}</li>)}</ul>
+        </div>)}
+      </section>}
+      {data.budget && <section className="result-section">
+        <h2>Estimated budget</h2>
+        <dl>{[["flight", "Flights"], ["hotel", "Hotels"], ["food", "Food"],
+          ["local_transport", "Local transport"], ["other", "Other"]].map(([key, label]) =>
+          <div key={key}><dt>{label}</dt><dd>{formatPrice(data.budget[key]?.total, data.budget.currency)}</dd></div>)}
+        </dl>
+        <p>{data.budget.missing_costs?.length ? "Subtotal" : "Total"} · {formatPrice(data.budget.total_estimated, data.budget.currency)}</p>
+        {!!data.budget.missing_costs?.length && <p>Missing costs · {data.budget.missing_costs.join(", ")}</p>}
+        {data.budget.stated_budget != null && <p>Trip budget · {formatPrice(data.budget.stated_budget, data.budget.currency)}</p>}
+        {data.budget.warnings?.map((warning, i) => <p key={i}>{warning}</p>)}
+      </section>}
 
       <div className="tabs" aria-label="Result categories">
         {tabs.map(([id, icon, label]) => (

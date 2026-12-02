@@ -25,6 +25,9 @@ from redis.exceptions import RedisError
 
 from log import log_event, record_bedrock_usage, track_operation, track_request
 from memory import TravelMemory
+from pydantic import ValidationError
+from travel_response import ModelReply
+from reliability import ProviderGate
 from prompt import SYSTEM_PROMPT
 from tool_arguments import InvalidToolArguments
 from tools import (
@@ -124,6 +127,7 @@ class TravelAgent:
         self.region_name = region_name or os.getenv(
             "AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1")
         )
+        self.model_gate = ProviderGate(8)
         self.max_tool_rounds = max_tool_rounds
 
         self.client = boto3.client(
@@ -156,6 +160,10 @@ class TravelAgent:
 
     # Send the conversation to Bedrock and read its reply.
     def _invoke_model(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        with self.model_gate.enter():
+            return self._converse(messages)
+
+    def _converse(self, messages):
         request = dict(
             modelId=self.model_id,
             system=[{"text": SYSTEM_PROMPT}],
@@ -301,6 +309,8 @@ class TravelAgent:
         unavailable: dict[str, str] = {}
         searched: dict[tuple[str, str], tuple[dict[str, Any], str | None]] = {}
         budget_data = None
+        itinerary = []
+        retried_format = False
 
         # Save the conversation and package the final reply and search results.
         def finish(answer: str, outcome: str = "success") -> dict[str, Any]:
@@ -311,10 +321,14 @@ class TravelAgent:
                 answer += "\n\n" + format_round_trip(flight_result)
             if notices:
                 answer += "\n\n**Search updates**\n" + "\n".join(f"- {notice}" for notice in notices.values())
-            self._memory_call(self.memory.append_message, session_id, "assistant", answer)
+            history_answer = answer
+            if itinerary:
+                history_answer += "\nItinerary: " + json.dumps(itinerary, ensure_ascii=False)
+            self._memory_call(self.memory.append_message, session_id, "assistant", history_answer)
             metrics.outcome = "partial" if outcome == "success" and notices else outcome
             return {
                 "answer": answer,
+                "itinerary": itinerary,
                 "results": {
                     name.removeprefix("search_"): result
                     for name, result in current_results.items()
@@ -368,7 +382,25 @@ class TravelAgent:
                     answer = THINKING_BLOCK.sub("", "\n".join(answer_parts)).strip()
                     if not answer:
                         return partial_answer("I couldn't generate a text response. Please try again.")
-                    return finish(answer)
+                    try:
+                        reply = ModelReply.model_validate_json(answer)
+                    except ValidationError:
+                        if retried_format:
+                            return partial_answer("I couldn't format the travel response. Please try again.")
+                        retried_format = True
+                        messages.append({"role": "user", "content": [{"text":
+                            "Return the final response again using this JSON schema: "
+                            + json.dumps(ModelReply.model_json_schema())
+                        }]})
+                        continue
+                    itinerary = [day.model_dump() for day in reply.itinerary]
+                    descriptions = {item.name.casefold(): item.description for item in reply.attractions}
+                    places = current_results.get("search_attractions")
+                    if places:
+                        for place in places.get("attractions", []):
+                            if description := descriptions.get(str(place.get("name", "")).casefold()):
+                                place["description"] = description
+                    return finish(reply.answer)
 
                 tool_results = []
 
@@ -502,7 +534,7 @@ class TravelAgent:
             log_event("request_issue", error_code="tool_round_limit")
             return partial_answer("I reached the search limit before I could finish your itinerary.")
 
-        except (ClientError, BotoCoreError) as error:
+        except (ClientError, BotoCoreError, SearchUnavailable) as error:
             log_event("request_issue", error_type=type(error).__name__, service="bedrock")
             return partial_answer(
                 "The itinerary service is temporarily unavailable. Please try again in a moment."
