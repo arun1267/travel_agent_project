@@ -300,8 +300,8 @@ class TravelTools:
 
     def _request_apify_options(self, payload, origin, destination):
         for attempt in range(3):
-            with track_operation("api_call", "Apify", operation="flights", attempt=attempt + 1) as details:
-                try:
+            try:
+                with track_operation("api_call", "Apify", operation="flights", attempt=attempt + 1) as details:
                     response = requests.post(
                         self.APIFY_FLIGHTS_URL,
                         headers={"Authorization": f"Bearer {self.apify_token}"},
@@ -310,29 +310,29 @@ class TravelTools:
                         timeout=(3, self.APIFY_RUN_TIMEOUT + 10),
                     )
                     details["http_status"] = response.status_code
+                    if response.status_code >= 400:
+                        details["error_code"] = f"http_{response.status_code}"
                     response.raise_for_status()
                     rows = response.json()
-                except (requests.RequestException, ValueError) as error:
-                    # A connect timeout precedes submission; a 429 explicitly rejects it.
-                    # Read timeouts and 5xx can follow a billable actor start.
-                    if attempt < 2 and (isinstance(error, requests.ConnectTimeout)
-                                        or details.get("http_status") == 429):
-                        time.sleep(0.5 * 2**attempt)
-                        continue
-                    status = details.get("http_status")
-                    details["error_code"] = f"http_{status}" if status and status >= 400 else type(error).__name__
-                    if status == 401:
-                        raise FlightProviderConfigurationError(
-                            "Apify rejected the flight API token. Check APIFY_TOKEN in the backend environment."
-                        ) from None
-                    if status == 403:
-                        raise FlightProviderConfigurationError(
-                            "Apify denied access to the flight actor. Check its permissions and account usage."
-                        ) from None
-                    raise SearchUnavailable("Apify flight search is temporarily unavailable.") from None
-                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                    details["error_code"] = "invalid_response"
-                    raise SearchUnavailable("Apify returned an invalid flight response.")
+                    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                        details["error_code"] = "invalid_response"
+                        raise SearchUnavailable("Apify returned an invalid flight response.")
+            except (requests.RequestException, ValueError) as error:
+                # Read timeouts and 5xx can follow a billable actor start.
+                status = details.get("http_status")
+                retryable = isinstance(error, requests.ConnectTimeout) or status == 429
+                if attempt < 2 and retryable:
+                    time.sleep(0.5 * 2**attempt)
+                    continue
+                if status == 401:
+                    raise FlightProviderConfigurationError(
+                        "Apify rejected the flight API token. Check APIFY_TOKEN in the backend environment."
+                    ) from None
+                if status == 403:
+                    raise FlightProviderConfigurationError(
+                        "Apify denied access to the flight actor. Check its permissions and account usage."
+                    ) from None
+                raise SearchUnavailable("Apify flight search is temporarily unavailable.") from None
             break
 
         options = []

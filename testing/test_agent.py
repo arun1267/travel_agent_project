@@ -329,6 +329,8 @@ def test_request_logs_correlate_retries_usage_and_cost(agent, http_get, response
     monkeypatch.setattr("agent.time.sleep", Mock())
     monkeypatch.setenv("BEDROCK_INPUT_USD_PER_MILLION", "2")
     monkeypatch.setenv("BEDROCK_OUTPUT_USD_PER_MILLION", "4")
+    monkeypatch.setenv("SERPAPI_USD_PER_ATTEMPT", "0.01")
+    monkeypatch.delenv("GEOAPIFY_USD_PER_ATTEMPT", raising=False)
     http_get.side_effect = [
         response({"results": [{"lat": 15.5, "lon": 73.8, "country_code": "in"}]}),
         response({}, 503),
@@ -350,6 +352,11 @@ def test_request_logs_correlate_retries_usage_and_cost(agent, http_get, response
     assert summary["llm_usage_responses"] == 2
     assert summary["input_tokens"] == 300 and summary["output_tokens"] == 50
     assert summary["estimated_cost_usd"] == pytest.approx(0.0008)
+    assert summary["total_tokens"] == 350
+    assert summary["external_api_cost_usd"] == {"Geoapify": None, "SerpApi": pytest.approx(0.02)}
+    assert summary["estimated_external_api_cost_usd"] is None
+    assert summary["estimated_request_cost_usd"] == pytest.approx(0.0208)
+    assert not summary["cost_estimate_complete"]
     assert summary["failure_rates"]["bedrock"] == pytest.approx(1 / 3)
     assert summary["failure_rates"]["SerpApi"] == 0.5
     assert summary["error_counts"] == {"bedrock.ModelTimeoutException": 1, "SerpApi.http_503": 1}

@@ -9,6 +9,23 @@ results appear in the Flights, Hotels, Restaurants, and Places to Visit tabs.
 Place cards link to Maps and let travellers ask the assistant about a
 specific attraction.
 
+## Application URL and screenshots
+
+- Local application after starting Compose: [http://localhost:5173](http://localhost:5173).
+- Public application URL: pending a successful Render deployment and smoke test.
+
+The screenshots were captured from the local production frontend build. The
+planner uses sample trip data.
+
+<details>
+<summary>Sign-in screen</summary>
+
+![TravelBuddy sign-in screen](docs/screenshots/sign-in.png)
+
+</details>
+
+![TravelBuddy chat planner with a sample Goa itinerary and attractions](docs/screenshots/planner.png)
+
 ## Run with Docker Compose
 
 Install Docker Engine with the Compose v2 plugin, or Docker Desktop with Linux containers enabled. Run the following commands from the cloned repository root.
@@ -25,48 +42,137 @@ Install Docker Engine with the Compose v2 plugin, or Docker Desktop with Linux c
 
 The frontend serves the production React build and proxies `/api/` to FastAPI on the same origin. Only the frontend publishes a host port. PostgreSQL and Redis start first. FastAPI applies the account and trip schema and checks database access, Redis connectivity, and provider configuration at `/ready`. Compose starts the frontend after the backend is healthy. Provider credentials are injected into the backend at runtime. Keep the root `.env` private.
 
+Check the app through the same origin as the browser:
+
+```sh
+curl -fsS http://localhost:5173/health
+curl -fsS http://localhost:5173/ready
+```
+
+Open [Swagger UI](http://localhost:5173/docs) for the API and
+[OpenAPI JSON](http://localhost:5173/openapi.json) for the machine-readable schema.
+If you changed `FRONTEND_PORT`, update these URLs.
+
 Use `docker compose ps` to check service health and `docker compose logs backend` to diagnose startup failures. Use `docker compose down` to stop the stack. Named volumes retain PostgreSQL accounts and saved trips, and Redis session and cache data, across restarts. The PostgreSQL image uses the initial password when it creates the volume. Rotate an existing database user's password in PostgreSQL before updating the root file.
 
-## Architecture
-
-The React app in `frontend/` sends the trip form and chat messages to
-`POST /api/chat`. FastAPI in `backend/` also exposes direct flight, hotel,
-and restaurant endpoints for testing or use by other clients.
+## System architecture
 
 ```mermaid
 flowchart LR
-    UI["React + Vite"] -->|"Trip form and chat"| Chat["FastAPI /api/chat"]
-    Direct["Swagger UI or API client"] --> API["FastAPI direct search routes"]
-    Chat --> Agent["agent.py"]
-    Agent <-->|"Converse and tool selection"| Bedrock["Amazon Bedrock"]
-    Agent <-->|"Session history and latest results"| Redis["Redis"]
-    Agent -->|"Concurrent searches in each tool batch"| Tools["tools.py"]
-    API --> Tools
-    Tools --> Apify["Apify · domestic flights"]
-    Tools --> SerpApi["SerpApi · hotels"]
-    Tools --> Geoapify["Geoapify · restaurants and attractions"]
-    Tools --> Airports["airportsdata · Indian airport lookup"]
-    Chat --> FlightView["flight_view.py"]
-    API --> FlightView
+    Browser["Browser"]
+    subgraph Hosted["Docker Compose or Render"]
+        direction LR
+        Proxy["Public frontend container<br/>Nginx + React build"]
+        subgraph Backend["Private FastAPI container"]
+            API["FastAPI routes"]
+            Auth["Authentication and session ownership"]
+            Agent["Travel agent and budget calculator"]
+            Tools["Travel tools and airport lookup"]
+            Telemetry["Structured logs"]
+            API --> Auth
+            API --> Agent
+            API -->|"Direct searches"| Tools
+            Agent --> Tools
+            API --> Telemetry
+            Agent --> Telemetry
+            Tools --> Telemetry
+        end
+        PG[("PostgreSQL<br/>accounts, plans, preferences")]
+        Redis[("Redis / Render Key Value<br/>tokens, rate limits, chat history, search cache")]
+        Proxy -->|"Same-origin API, health and docs"| API
+        Auth --> PG
+        API -->|"Account-scoped plans and preferences"| PG
+        Auth --> Redis
+        Agent <-->|"Read and write session state"| Redis
+        Tools <-->|"Search cache"| Redis
+    end
+    Browser <-->|"React UI and API requests"| Proxy
+    Browser --> Images["Wikipedia and Unsplash images"]
+    Agent <-->|"Converse and tools"| Bedrock["Amazon Bedrock"]
+    Tools --> Apify["Apify flights"]
+    Tools --> SerpApi["SerpApi hotels"]
+    Tools --> Geoapify["Geoapify geocoding and places"]
+    Telemetry --> Logs["Container stdout"]
 ```
 
-- `backend/main.py` validates requests, loads backend configuration, and
-  serves the API.
-- `backend/auth.py` manages sign-up, sign-in, bearer tokens, rate limits, and
-  chat session ownership. PostgreSQL stores salted password hashes.
-- `backend/agent.py` coordinates Bedrock, travel searches, and budget estimates.
-  `backend/prompt.py` defines the agent's instructions.
-- `backend/tools.py` calls the providers and normalizes their results.
-  `backend/tool_arguments.py` defines the argument schemas used by Bedrock
-  and enforced by the dispatcher before it calls a provider.
-  `backend/flight_view.py` formats flight results for the API and Flights tab.
-- `backend/memory.py` stores session history and results in Redis.
-  `backend/log.py` records request and provider events.
-- `frontend/src/services/chatService.js` sends requests to FastAPI.
-  `frontend/src/App.jsx` manages trip and chat state, and
-  `frontend/src/components/ResultsPanel.jsx` renders the result tabs.
+### Technology stack
 
-## Agent workflow
+| Technology | Role and reason for choosing it |
+| --- | --- |
+| React and Vite | Component-based planner, chat, and result tabs with a fast development server and a static production build. |
+| Nginx | Serves the React build and proxies API requests on the same origin, so the browser can use one public URL. |
+| Python 3.12, FastAPI, Pydantic, and Uvicorn | Typed HTTP and model-response validation, generated OpenAPI docs, and a small ASGI runtime for container deployment. |
+| Amazon Bedrock Converse and Boto3 | Managed model inference with structured tool calls and AWS credentials. Python retains control of validation, search execution, and budget arithmetic. |
+| PostgreSQL and Psycopg | Durable accounts, saved plans, and preferences with relational ownership and transactional writes. |
+| Redis and redis-py | Shared low-latency state with expiry for sessions, rate limits, and cached results. Render Key Value provides the Redis-compatible interface on Render. |
+| Requests, airportsdata, Apify, SerpApi, and Geoapify | HTTP access to flight, hotel, and location data, with local IATA lookup for route validation. |
+| Docker, Compose, and Render | Reuse the backend and frontend images across local development and the hosted configuration. Compose starts a local stack and Render supplies HTTPS and managed datastores. |
+| pytest, Playwright, and GitHub Actions | Deterministic agent and API tests, browser regression tests, and repeatable CI with disposable services. |
+| JSON logging | Request IDs correlate model usage, costs, search calls, timings, and cache outcomes in container logs. |
+
+### Project layout
+
+```text
+travel_agent_project/
+├── backend/
+│   ├── main.py, auth.py, trips.py          # HTTP API and account data
+│   ├── agent.py, prompt.py                 # Bedrock tool loop and prompts
+│   ├── tools.py, tool_arguments.py          # Travel tools and validation
+│   ├── memory.py, reliability.py, log.py   # Session state, cache, telemetry
+│   ├── database.py, schema.sql             # PostgreSQL schema and migration
+│   └── Dockerfile, requirements.txt
+├── frontend/
+│   ├── src/                               # React screens and API client
+│   ├── e2e/                               # Playwright browser tests
+│   └── Dockerfile, nginx.conf
+├── testing/
+│   ├── test_*.py                           # Backend and integration tests
+│   ├── evaluation_cases.json, reports/     # AI evaluation dataset and results
+│   └── load_test.py                        # Local concurrent HTTP benchmark
+├── docs/screenshots/
+├── .github/workflows/backend-tests.yml
+├── docker-compose.yml
+├── render.yaml
+└── LOAD_TEST_RESULTS.md
+```
+
+## Agent execution flow
+
+```mermaid
+sequenceDiagram
+    participant UI as React planner
+    participant API as FastAPI
+    participant Redis
+    participant Agent as Travel agent
+    participant Model as Bedrock Converse
+    participant Tools as Travel tools
+    UI->>API: POST /api/chat with token and trip or follow-up
+    API->>Redis: Check token, rate limit, and session ownership
+    API->>Agent: Validated request and session
+    Agent->>Redis: Load history and latest search results
+    Agent->>Redis: Persist user message
+    loop Until final reply or round limit
+        Agent->>Model: Send messages and tool schemas
+        alt Model requests travel searches
+            Model-->>Agent: Tool names and arguments
+            Agent->>Agent: Validate, deduplicate, and schedule searches
+            Agent->>Tools: Run independent searches concurrently
+            Tools->>Redis: Check shared search cache
+            opt Cache miss or unreadable entry
+                Tools->>Tools: Call provider and normalize results
+                Tools->>Redis: Cache successful provider result
+            end
+            Tools-->>Agent: Results or per-tool errors
+            Agent->>Redis: Save latest structured results
+            Agent->>Agent: Calculate budget from available results
+        else Model supplies final reply
+            Model-->>Agent: Answer and itinerary
+        end
+    end
+    Agent->>Redis: Persist assistant message
+    Agent-->>API: Answer, results, budget, and outcome
+    API-->>UI: Validated response and session ID
+```
 
 1. The app sends a bearer token with the chat request. FastAPI validates
    the token, applies the rate limit, and creates a session or verifies
@@ -190,7 +296,12 @@ Start the backend in a separate terminal. The frontend defaults to
 `http://localhost:8000`. Set `VITE_API_BASE_URL` to your API origin before
 starting or building Vite if you use a different address.
 
-## API endpoints
+## API documentation
+
+The generated contract is at `/openapi.json` and the interactive UI is at
+`/docs` on the Compose or Render frontend origin, or directly on FastAPI
+during native development. Requests and responses use JSON unless an endpoint
+returns HTTP 204.
 
 - `GET /health` checks the HTTP process without contacting providers.
 - `GET /ready` returns HTTP 200 when the PostgreSQL users table is accessible,
@@ -226,6 +337,17 @@ starting or building Vite if you use a different address.
   and optional `travellers` and `rooms`.
 - `POST /api/restaurants` accepts `destination` and optional `radius_meters`
   and `limit`.
+- `GET /api/me/plans` lists the signed-in account's saved itineraries.
+  `POST /api/me/plans` saves a `destination` and an `itinerary` JSON object
+  and returns the new record ID with HTTP 201.
+- `GET /api/me/preferences` returns the signed-in account's preferences.
+  `PUT /api/me/preferences` accepts a JSON object and replaces those preferences.
+
+Send the bearer token on each `/api/me` request. Common statuses include 401
+for missing or expired credentials, 404 for an unavailable chat session,
+422 for validation errors, 429 for rate limits, and 503 for unavailable
+dependencies. A chat can return HTTP 200 with `outcome: "partial"` or
+`outcome: "error"`. Check both the HTTP status and the outcome.
 
 The individual searches call travel providers directly without invoking
 Bedrock. Flights include `airline_website` for mapped carriers such as
@@ -252,56 +374,51 @@ with future travel dates. Check the **Response body** for
 }
 ```
 
-## Deployment
+## Cloud deployment on Render
 
-### Offline agent evaluations
+[`render.yaml`](render.yaml) defines a public Nginx Docker web service, a
+private FastAPI Docker service, managed PostgreSQL, and a Redis-compatible
+Key Value instance. Both Docker services build from the same Dockerfiles
+used by Compose. The frontend forwards API and readiness requests over
+Render's private network. Only the Nginx service needs a public URL.
 
-The deterministic evaluation harness reads
-[`testing/evaluation_cases.json`](testing/evaluation_cases.json), replays each
-scenario with scripted Bedrock and provider responses, and checks tool
-selection, arguments, grounding, budgets, and follow-ups without network or
-paid API calls.
+The Blueprint passes Render's published JSON Schema. A local Nginx smoke
+test served the production React build and proxied health, Swagger, the
+OpenAPI schema, cities, and a two-turn chat backed by a Bedrock stub and
+local session storage. The container build and hosted smoke test remain
+pending on a deployment environment.
 
-Run the evaluation cases with:
+1. In the [Render dashboard](https://dashboard.render.com/), create a Blueprint
+   from the Git branch containing `render.yaml`. The Blueprint selects paid
+   plans in Oregon. Review the service names, region, and charges before applying.
+2. Supply the prompted AWS and search-provider credentials on the private API
+   service. Enter the AWS region and a Bedrock model ID your identity can invoke.
+   If the AWS credentials are temporary, also set `AWS_SESSION_TOKEN` on that
+   service. Configure optional cost rates there as described below. Render
+   injects the datastore URLs through private service references.
+3. Wait for the frontend and backend to start. The API container applies the
+   PostgreSQL schema during startup. Open the HTTPS URL of `travelbuddy-web`
+   and verify the following checks before recording it above.
 
-```powershell
-python -m pytest testing -m evaluation -q
-python testing/generate_evaluation_report.py
-```
+[Render Blueprint reference](https://render.com/docs/blueprint-spec) ·
+[Render Docker guide](https://render.com/docs/docker)
 
-The second command writes JSON and Markdown reports to `testing/reports/`.
+### Cloud smoke test
 
-- **Python backend.** With the repository root as the Render service root,
-  install `backend/requirements.txt` and start with
-  `python -m uvicorn main:app --app-dir backend --host 0.0.0.0 --port "$PORT"`.
-  Configure the provider keys, AWS credentials, `AWS_REGION`,
-  `BEDROCK_MODEL_ID`, `REDIS_URL`, and `CORS_ORIGINS` on the backend.
-  Set `TRAVEL_AUTH_STORE=redis` and configure `DATABASE_URL`. Run the database migration before deployment.
-  Serve the frontend and API over HTTPS.
-  Open `/docs` on that deployed backend and try `POST /api/flights` with
-  `source` set to `DEL`, `destination` set to `BOM`, `trip_type` set to
-  `oneway`, `travellers` set to `1`, and a future `start_date`.
-  A successful search lists fares under `outbound.options`. Each authenticated
-  account can make 10 chat requests and 30 standalone search requests per
-  minute by default. Set `TRAVEL_CHAT_RATE_LIMIT` and `TRAVEL_SEARCH_RATE_LIMIT`
-  to change these limits. A rate-limited request returns HTTP 429 with a
-  `Retry-After` header.
-- **React app.** Set `VITE_API_BASE_URL` to the deployed API origin, run
-  `npm ci` and `npm run build` in `frontend/`, then publish `frontend/dist/`
-  to a static host. Include the frontend origin in the backend's `CORS_ORIGINS`.
-
-### Deployed smoke test
-
-1. Open `/health` and `/ready` on the deployed API origin. Both should return
-   HTTP 200, and `/ready` should report Redis as `ok` on a Redis deployment.
-2. Open the deployed frontend, create a test account, and sign in.
-3. Plan a round trip from Hyderabad to Goa using future dates. Verify the
-   chat response and check that the results include flight times and hotel
-   prices. Record one return flight and the total stay price of one hotel.
-4. In the same session, ask about those exact options. Compare the answer
-   with the original results. Sign out and confirm the sign-in page returns.
-5. Record the deployed revision and URLs, readiness output, and screenshots
-   of the trip and follow-up. Keep sign-in details out of the screenshots.
+1. From the public frontend URL, open `/health` and `/ready`. Both should
+   return HTTP 200. The readiness checks should report the database accounts
+   table, Redis, and provider configuration as `ok`. Open `/docs` to verify
+   routing and Swagger.
+2. Create and sign in to a disposable test account. Start a trip from
+   Hyderabad to Goa using future dates. Verify the itinerary and whichever
+   flight, hotel, and location results the providers return.
+3. Ask about one of those results in the same conversation and compare its
+   route, time, or price with the original option. Save the itinerary and
+   confirm it appears in My Trips after signing out and signing back in.
+4. Record the deployed revision, public URL, readiness status, and trip and
+   follow-up screenshots. The live model and provider checks consume provider
+   quota. Readiness checks alone only establish configuration and datastore
+   connectivity.
 
 ## Sample requests and expected output
 
@@ -319,73 +436,94 @@ The second command writes JSON and Markdown reports to `testing/reports/`.
 
 Provider results and model wording vary by request.
 
-## Testing and development
+## Automated tests and AI evaluation
 
-### Backend tests
+Local verification on 4 December 2026:
 
-Run these commands from the repository root:
+- **Backend:** 93 tests passed, including the deterministic evaluation cases.
+  The live PostgreSQL and Redis integration cases were excluded from this run.
+- **Chromium:** 3 fixture-based tests passed and 1 live account test was skipped.
+  Playwright built and served the production frontend for the run.
+- **AI evaluation:** 8/8 deterministic cases passed. Tool selection, budget
+  accuracy, grounding, and follow-up accuracy each passed 2/2. The evaluation
+  uses scripted Bedrock and provider responses. See the
+  [evaluation report](testing/reports/evaluation-report.md) and
+  [dataset](testing/evaluation_cases.json).
 
-```powershell
+From the repository root:
+
+```sh
 python -m pip install -r testing/requirements.txt
 python -m pytest -c testing/pytest.ini
+python -m pytest -c testing/pytest.ini -m evaluation -q
+python testing/generate_evaluation_report.py
+npm --prefix frontend ci
+npm --prefix frontend exec -- playwright install chromium
+npm --prefix frontend run test:e2e
 ```
 
-- `test_agent.py` covers Bedrock tool calls, prompt-injection scenarios,
-  follow-up context, and recovery from service errors.
-- `test_api.py` covers HTTP responses, sign-up and sign-in, session ownership,
-  rate limits, and readiness checks.
-- `test_tools.py` covers argument validation, provider response parsing, and
-  budget calculations.
-- `conftest.py` supplies shared fixtures and blocks unexpected network requests.
-  Pytest loads it automatically.
+Set `TRAVEL_TEST_DATABASE_URL` and `TRAVEL_TEST_REDIS_URL` to disposable
+services for the integration tests. Without overrides, those tests read the
+corresponding URLs from `backend/.env`. Missing URLs skip those tests.
+To include the live browser account test, set `PLAYWRIGHT_LIVE_API=1` and run
+FastAPI on port 8000 with a disposable initialized database, Redis, and
+`CORS_ORIGINS=http://127.0.0.1:4173`. The
+[GitHub Actions workflow](.github/workflows/backend-tests.yml) provisions
+disposable PostgreSQL and Redis instances for this path.
 
-The tests simulate external services and use no paid provider calls. The
-[GitHub Actions workflow](.github/workflows/backend-tests.yml) runs this
-backend suite on pushes and pull requests with Python 3.12. From the
-repository root, run `npm --prefix frontend run build` to check the
-frontend production build separately.
+## Load testing results
 
-### AI evaluation
+The [load-test report](LOAD_TEST_RESULTS.md) covers 3,368 local chat requests
+across seven stages from 1 to 64 concurrent users. It includes setup, response
+times, failure rates, throughput, resource use, and the same-session check.
 
-[`testing/evaluation_cases.json`](testing/evaluation_cases.json) contains
-eight evaluation cases for tool selection, budget accuracy, hallucinations,
-and follow-up accuracy. Run the regular pytest suite first. Evaluate a real
-Bedrock model before deploying a model or prompt change and after changes
-to tool schemas, budgeting, or session memory.
+- At 8 users, all 344 requests succeeded at 67.9 successful chats/s and 134.3 ms p95.
+- At 12 users, 62.88% of requests returned an application error while successful
+  throughput leveled off at 70.9 chats/s. Backend CPU peaked at 98.8% of one
+  logical core.
+- At 64 users, successful-response p95 reached 3.27 s and sampled memory reached 92 MiB.
+- All 30 ordinary same-session bursts preserved history. A controlled
+  two-request overlap lost one user message even though both responses succeeded.
 
-For a repeatable evaluation, give each case its own session. Replace
-`{departure}` with a future date and `{return_date}` with two days after it.
-Seed any `history` and `saved_results` for that session. When the model calls
-a tool, feed the supplied `tool_results` back through the agent. A null tool
-result represents an unavailable provider. Mock provider responses for
-tool-selection cases as well and record the model's actual calls. Pass
-`budget_inputs` directly to the agent when present.
-
-Compare tool names and arguments to the expected values, compare numeric
-budget fields exactly, and review answers against the stated facts.
-`flight_total` and `hotel_total` refer to `budget.flight.total` and
-`budget.hotel.total`. Mark a case as passed only when all of its checks
-pass. Report passed cases out of total for each metric and record the
-Bedrock model ID and code revision. The JSON is a dataset for manual
-review or an evaluation harness. Pytest does not run the live model evaluations.
+This baseline uses one FastAPI worker, a Bedrock stub, and local session state.
+To rerun it, use `python testing/load_test.py --seconds 5 --output load-test-results.json`.
 
 ## Request telemetry
 
-The backend writes one JSON record per event to stdout. Use the generated
-`request_id` to correlate provider attempts, tool calls, and the request summary.
-The summary records wall-clock duration, Bedrock attempts (including retries),
-reported tokens, and operation counts and failure rates by service. Empty
-searches have their own outcome. Redis events time each memory operation,
-which can include multiple Redis commands.
+The backend writes structured telemetry to stdout. Use `request_id` to correlate
+`request_completed`, `api_call`, `tool_call`, and `cache_lookup` events.
+The HTTP summary includes the route template, method, status, and backend
+wall-clock duration through response send. Provider retries count as separate
+attempts. Tool events time executed searches and budget calculations.
 
-The cost estimate covers reported input and output tokens at the configured
-rates. `llm_usage_responses` counts attempts that reported usage. The estimate
-excludes attempts without usage, provider fees, and separate cache pricing.
+Set the Bedrock token prices and each travel provider's estimated average cost
+per outbound attempt in `backend/.env`, using the names in `backend/.env.example`.
+Use rates for your model, region, and provider plans. Use an explicit zero for
+free usage. The provider estimate applies the configured rate to every outbound
+attempt, including failed attempts. It is an estimate of spend, and actual
+billing can vary by provider, result, or retry. The Bedrock subtotal
+(`estimated_cost_usd`) uses reported input and output tokens. The combined
+`estimated_request_cost_usd` includes all available estimates. Check
+`cost_estimate_complete` before treating it as the full estimate. A missing rate
+or missing model usage makes the estimate incomplete. A request with no known
+costs and incomplete data reports `null`. Separate model cache pricing is
+outside this estimate.
 
-For production trends, collect stdout and aggregate `request_completed` by
-outcome and `api_call` by service and error code. Calculate failure rates as
-failed calls divided by total calls over the same time window. Application
-events omit prompts, answers, session IDs, tool arguments, provider URLs,
+For monitoring across requests, collect stdout and aggregate these events over
+the same time window:
+
+- HTTP failure rate: count `request_completed` events with `http_failed: true`
+  divided by all HTTP summaries. These include 4xx and 5xx statuses. Filter by
+  status code for a server-only error rate.
+- Provider failure rate: count `api_call` events with `outcome: error` divided by
+  all `api_call` events for the same service.
+- Search cache rates: count `cache_lookup` hits or misses divided by all lookups
+  for the same operation. Lookup errors have their own outcome and are included
+  in the denominator. A cache hit avoids the provider attempts for that lookup.
+- Response and tool latency: calculate percentiles of `duration_ms` grouped by
+  HTTP route or tool name, respectively.
+
+The events omit prompts, answers, session IDs, tool arguments, provider URLs,
 credentials, and raw exception messages.
 
 ## Known limitations
@@ -402,6 +540,9 @@ credentials, and raw exception messages.
 - Saved search details cover the latest chat search of each type in the same
   session. Standalone search endpoints return results directly. Local
   memory mode retains history and search results until expiry or restart.
+- Concurrent requests in the same session can overwrite history because a
+  chat append reads and rewrites the whole message list. The load-test harness
+  reproduces a lost update. Send follow-ups after the preceding request completes.
 - My Trips displays the itineraries saved from Chat Planner by the signed-in account.
 
 ## Implementation and attribution

@@ -1,0 +1,67 @@
+services:
+  - type: web
+    name: travelbuddy-web
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerContext: ./frontend
+    dockerfilePath: ./frontend/Dockerfile
+    healthCheckPath: /ready
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: BACKEND_UPSTREAM
+        fromService:
+          name: travelbuddy-api
+          type: pserv
+          property: hostport
+
+  - type: pserv
+    name: travelbuddy-api
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: TRAVEL_AUTH_STORE
+        value: redis
+      - key: DATABASE_URL
+        fromDatabase:
+          name: travelbuddy-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: travelbuddy-cache
+          type: keyvalue
+          property: connectionString
+      - key: AWS_REGION
+        sync: false
+      - key: BEDROCK_MODEL_ID
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: APIFY_TOKEN
+        sync: false
+      - key: SERPAPI_KEY
+        sync: false
+      - key: GEOAPIFY_KEY
+        sync: false
+
+  - type: keyvalue
+    name: travelbuddy-cache
+    region: oregon
+    plan: 256mb
+    persistenceMode: journal-snapshot
+    ipAllowList: []
+
+databases:
+  - name: travelbuddy-postgres
+    region: oregon
+    plan: 0.1c-256mb
+    postgresMajorVersion: "16"
+    ipAllowList: []

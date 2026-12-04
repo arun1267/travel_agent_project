@@ -7,13 +7,14 @@ from tools import TravelTools
 
 
 @pytest.fixture(autouse=True)
-def block_network(monkeypatch):
+def block_network(monkeypatch, request):
     def unexpected_request(*args, **kwargs):
         pytest.fail("Tests must mock outbound network requests")
 
     monkeypatch.setattr(requests.sessions.Session, "request", unexpected_request)
     monkeypatch.setattr("botocore.httpsession.URLLib3Session.send", unexpected_request)
-    monkeypatch.setattr("redis.connection.Connection.connect", unexpected_request)
+    if not request.node.get_closest_marker("redis_integration"):
+        monkeypatch.setattr("redis.connection.Connection.connect", unexpected_request)
 
 
 @pytest.fixture

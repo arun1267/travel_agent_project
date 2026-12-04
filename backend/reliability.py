@@ -10,6 +10,8 @@ import redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
+from log import record_cache_lookup
+
 
 class SearchUnavailable(RuntimeError):
     """The provider cannot currently serve this request."""
@@ -77,9 +79,13 @@ class SearchCache:
             if raw is not None:
                 value = json.loads(raw)
                 if isinstance(value, expected_type):
+                    record_cache_lookup(operation, "hit")
                     return value
+                record_cache_lookup(operation, "error")
+            else:
+                record_cache_lookup(operation, "miss")
         except (redis.RedisError, ValueError, UnicodeError):
-            pass
+            record_cache_lookup(operation, "error")
         value = load()
         try:
             self.client.set(key, json.dumps(value), ex=self.TTL[operation])

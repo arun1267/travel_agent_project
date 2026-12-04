@@ -21,7 +21,7 @@ from agent import TravelAgent
 from database import account_connection
 from auth import chat_session, get_auth_store, limit_api, login, logout, signup
 from flight_view import flight_view
-from log import log_event, track_request
+from log import RequestTelemetryMiddleware, log_event, request_metrics, track_request
 from memory import TravelMemory
 from tools import (
     DestinationNotFound,
@@ -44,6 +44,8 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=["Retry-After"],
 )
+
+app.add_middleware(RequestTelemetryMiddleware)
 
 app.post("/api/auth/login")(login)
 app.post("/api/auth/signup", status_code=201)(signup)
@@ -285,4 +287,7 @@ def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(ge
             response["answer"] += "\n\n" + notice
             if response["outcome"] == "success":
                 response["outcome"] = "partial"
+    metrics = request_metrics.get()
+    if metrics is not None:
+        metrics.outcome = response["outcome"]
     return {**response, "session_id": session_id}

@@ -409,3 +409,49 @@ def test_invalid_hotel_payload_preserves_other_categories(client, agent_factory)
     assert data["results"]["hotels"] is None
     assert data["results"]["flights"]["outbound"]["options"][0]["price"] == 3000
     assert data["results"]["attractions"]["attractions"][0]["name"] == "Fort Aguada"
+
+
+@pytest.mark.parametrize("path", ["/api/me/plans", "/api/me/preferences"])
+def test_invalid_token_cannot_read_account_data(client, path):
+    response = client.get(path, headers={"Authorization": "Bearer revoked-token"})
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_http_telemetry_tracks_provider_retries_cost_and_cache(client, tools, http_post, response, monkeypatch):
+    records = []
+    monkeypatch.setattr("log.logger.info", lambda message: records.append(json.loads(message)))
+    monkeypatch.setattr("main.get_tools", lambda: tools)
+    monkeypatch.setattr("tools.time.sleep", Mock())
+    monkeypatch.setenv("APIFY_USD_PER_ATTEMPT", "0.02")
+    tools.cache.client.get.side_effect = [None, b"[]", ConnectionError()]
+    http_post.side_effect = [response({}, 429), response([]), response([])]
+    trip = {
+        "source": "MAA", "destination": "HYD", "trip_type": "oneway",
+        "start_date": (date.today() + timedelta(days=1)).isoformat(), "travellers": 1,
+    }
+
+    for _ in range(3):
+        assert client.post("/api/flights", json=trip).status_code == 200
+    assert client.post("/api/flights", json={}).status_code == 422
+
+    summaries = [record for record in records if record["event"] == "request_completed"]
+    miss, hit, outage, invalid = summaries
+    assert len({record["request_id"] for record in summaries}) == 4
+    assert all(record["route"] == "/api/flights" and record["duration_ms"] >= 0 for record in summaries)
+    assert miss["external_api_attempts"] == {"Apify": 2}
+    assert miss["failure_rates"] == {"Apify": 0.5}
+    assert miss["error_counts"] == {"Apify.http_429": 1}
+    assert miss["estimated_request_cost_usd"] == pytest.approx(0.04)
+    assert miss["external_api_cost_usd"] == {"Apify": pytest.approx(0.04)}
+    assert miss["cost_estimate_complete"]
+    assert miss["cache"]["flights"]["miss_rate"] == 1
+    assert hit["cache"]["flights"]["hit_rate"] == 1
+    assert hit["external_api_attempts"] == {}
+    assert hit["estimated_request_cost_usd"] == 0
+    assert outage["cache"]["flights"]["errors"] == 1
+    assert outage["external_api_attempts"] == {"Apify": 1}
+    assert invalid["http_failed"] and invalid["status_code"] == 422
+    attempts = [record for record in records if record["event"] == "api_call"]
+    assert [record["outcome"] for record in attempts] == ["error", "success", "success"]
+    assert all(record["request_id"] == miss["request_id"] for record in attempts[:2])

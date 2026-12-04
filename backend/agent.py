@@ -507,15 +507,16 @@ class TravelAgent:
                                 nights = (date.fromisoformat(end) - date.fromisoformat(start)).days
                             except (TypeError, ValueError):
                                 pass
-                    budget_data = self.tools.calculate_budget(
-                        flight_result=flight_result,
-                        hotel_result=hotel_result,
-                        travellers=effective_budget_inputs.get("travellers") or hotel.get("travellers") or flight.get("travellers"),
-                        nights=nights,
-                        rooms=hotel.get("rooms"),
-                        total_budget=effective_budget_inputs.get("total_budget"),
-                        travel_days=effective_budget_inputs.get("travel_days"),
-                    )
+                    with track_operation("tool_call", "tools", tool="calculate_budget"):
+                        budget_data = self.tools.calculate_budget(
+                            flight_result=flight_result,
+                            hotel_result=hotel_result,
+                            travellers=effective_budget_inputs.get("travellers") or hotel.get("travellers") or flight.get("travellers"),
+                            nights=nights,
+                            rooms=hotel.get("rooms"),
+                            total_budget=effective_budget_inputs.get("total_budget"),
+                            travel_days=effective_budget_inputs.get("travel_days"),
+                        )
                     tool_results.append({"text": "Budget calculation: " + json.dumps(budget_data)})
 
                 if not tool_results:
