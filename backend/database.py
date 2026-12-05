@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 
 
+# Open a PostgreSQL connection for account data and report database errors as HTTP 503.
 @contextmanager
 def account_connection():
     try:
@@ -17,6 +18,7 @@ def account_connection():
         raise HTTPException(503, "Account database unavailable.") from error
 
 
+# Create the database tables and import eligible accounts from the legacy JSON file.
 def migrate():
     folder = Path(__file__).resolve().parent
     load_dotenv(folder / ".env")

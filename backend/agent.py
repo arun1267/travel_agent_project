@@ -163,6 +163,7 @@ class TravelAgent:
         with self.model_gate.enter():
             return self._converse(messages)
 
+    # Send the conversation, system prompt, and tool definitions to Bedrock.
     def _converse(self, messages):
         request = dict(
             modelId=self.model_id,

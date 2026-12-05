@@ -126,6 +126,7 @@ class TravelTools:
             operation = "geocode" if url == self.GEOAPIFY_GEOCODE_URL else "places"
         parameters = {key: value for key, value in params.items() if key not in {"api_key", "apiKey"}}
 
+        # On a cache miss, call the provider and check that the expected list contains valid rows.
         def load():
             with self.gates[provider].enter():
                 data = self._request_json(url, params, provider, operation)
@@ -137,6 +138,7 @@ class TravelTools:
 
         return self.cache.fetch(operation, parameters, load, dict)
 
+    # Send a provider GET request and retry eligible failures before returning JSON.
     def _request_json(self, url, params, provider, operation):
         for attempt in range(3):
             try:
@@ -292,12 +294,14 @@ class TravelTools:
             "currency": currency,
             "maxFlightsPerSearch": 15,
         }
+        # On a cache miss, reserve an Apify request slot and fetch the flight options.
         def load():
             with self.gates["Apify"].enter():
                 return self._request_apify_options(payload, origin, destination)
 
         return self.cache.fetch("flights", payload, load, list)
 
+    # Call Apify, retry eligible failures, and normalize its flight rows for the travel tools.
     def _request_apify_options(self, payload, origin, destination):
         for attempt in range(3):
             try:

@@ -271,7 +271,9 @@ def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(ge
             "nights": (trip.end_date - trip.start_date).days if trip.end_date is not None else None,
             "total_budget": trip.budget,
         }
+    # Run the agent with an account-scoped session so follow-ups use the correct history.
     response = agent.chat_with_results(message, f"{user}:{session_id}", budget_inputs=budget_inputs)
+    # Validate each search result before sending it back for display in the frontend.
     schemas = {"flights": Flights, "hotels": Hotels, "restaurants": Restaurants, "attractions": Attractions}
     for category, result in response["results"].items():
         if result is None:

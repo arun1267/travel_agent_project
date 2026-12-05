@@ -12,6 +12,7 @@ from database import account_connection
 router = APIRouter(prefix="/api/me")
 
 
+# Resolve the signed-in user to a database account and provide its ID with a cursor.
 def owned_cursor(identity=Depends(current_user)):
     with account_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         # Existing Redis tokens identify the account by its SHA-256 username digest.
@@ -27,6 +28,7 @@ class Plan(BaseModel):
     itinerary: dict[str, Any]
 
 
+# Save an itinerary for the signed-in user and return the new plan ID.
 @router.post("/plans", status_code=201)
 def save_plan(plan: Plan, account=Depends(owned_cursor)):
     cur, owner = account
@@ -35,6 +37,7 @@ def save_plan(plan: Plan, account=Depends(owned_cursor)):
     return cur.fetchone()
 
 
+# List the signed-in user's saved plans with the newest first.
 @router.get("/plans")
 def plans(account=Depends(owned_cursor)):
     cur, owner = account
@@ -42,6 +45,7 @@ def plans(account=Depends(owned_cursor)):
     return cur.fetchall()
 
 
+# Load the signed-in user's saved preferences, defaulting to an empty object.
 @router.get("/preferences")
 def preferences(account=Depends(owned_cursor)):
     cur, owner = account
@@ -50,6 +54,7 @@ def preferences(account=Depends(owned_cursor)):
     return row["preferences"] if row else {}
 
 
+# Insert or replace the signed-in user's saved preferences.
 @router.put("/preferences")
 def save_preferences(values: dict[str, Any], account=Depends(owned_cursor)):
     cur, owner = account

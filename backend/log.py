@@ -157,9 +157,11 @@ def track_request():
 class RequestTelemetryMiddleware:
     """Measure HTTP processing through the final response body send."""
 
+    # Keep the wrapped ASGI app so requests can be passed through to it.
     def __init__(self, app):
         self.app = app
 
+    # Measure HTTP requests and capture their response status for the request log.
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
@@ -168,6 +170,7 @@ class RequestTelemetryMiddleware:
         with track_request() as metrics:
             status = None
 
+            # Capture the status from the response start message before forwarding it.
             async def send_response(message):
                 nonlocal status
                 if message["type"] == "http.response.start":
@@ -194,6 +197,7 @@ class RequestTelemetryMiddleware:
                     metrics.outcome = "success"
 
 
+# Record a cache lookup outcome and update the current request metrics.
 def record_cache_lookup(operation: str, outcome: str) -> None:
     metrics = request_metrics.get()
     if metrics is not None:
