@@ -1,0 +1,54 @@
+{
+  "mode": "live",
+  "model_id": "us.openai.gpt-6-luna",
+  "region": "us-east-1",
+  "tool_data": "fixed fixtures",
+  "total": 20,
+  "attempted": 1,
+  "scored": 0,
+  "passed": 0,
+  "failed": 0,
+  "provider_errors": 1,
+  "not_run": 19,
+  "pass_rate": null,
+  "by_metric": {
+    "tool_selection": {
+      "provider_error": 1,
+      "total": 1,
+      "passed": 0
+    }
+  },
+  "model_attempts": 1,
+  "model_responses": 0,
+  "usage": {},
+  "cases": [
+    {
+      "id": "tools-restaurants-only",
+      "metric": "tool_selection",
+      "status": "provider_error",
+      "passed": false,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": null,
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 2765.0,
+      "model_attempts": 1,
+      "model_responses": 0,
+      "usage": {},
+      "provider_errors": [
+        "AccessDeniedException"
+      ]
+    }
+  ],
+  "started_at": "2026-12-09T01:09:16+00:00",
+  "dataset_sha256": "db21ea3265c3c763dd9180bd94da023fc8884105bfd86ebc0b8eb5773b128984",
+  "run_dataset_sha256": "30a0ba3f67afc162d3a8aa7613eace5ce491ebf91230e7c602ce2e99d4722e65"
+}

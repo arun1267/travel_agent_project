@@ -1,20 +1,21 @@
-"""Deterministic, dataset-driven evaluations for the travel agent.
-
-The harness intentionally does not call Bedrock or travel providers.  It uses
-scripted model turns and fixture tool results so failures are reproducible.
-"""
+"""Score real or scripted model turns against fixed travel-provider fixtures."""
 
 from __future__ import annotations
 
 import json
 import re
 import sys
+from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 from unittest.mock import patch
+
+from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import ValidationError
 
 # Running ``python testing/generate_evaluation_report.py`` does not load
 # pytest.ini's pythonpath setting. Put this project's backend ahead of any
@@ -27,7 +28,10 @@ if BACKEND_TEXT in sys.path:
 sys.path.insert(0, BACKEND_TEXT)
 
 from agent import TravelAgent
+from local_auth_store import LocalAuthStore
 from memory import TravelMemory
+from reliability import SearchUnavailable
+from tool_arguments import TOOL_ARGUMENTS, InvalidToolArguments
 from tools import TravelTools
 
 
@@ -45,7 +49,7 @@ def resolve(value: Any) -> Any:
     if isinstance(value, str):
         return value.replace("{departure}", FIXED_DEPARTURE.isoformat()).replace(
             "{return_date}", FIXED_RETURN.isoformat()
-        )
+        ).replace("{next_day}", (FIXED_DEPARTURE + timedelta(days=1)).isoformat())
     if isinstance(value, list):
         return [resolve(item) for item in value]
     if isinstance(value, dict):
@@ -53,36 +57,14 @@ def resolve(value: Any) -> Any:
     return value
 
 
-class DictRedisClient:
-    """Small Redis-compatible store used by TravelMemory during evaluations."""
-
-    def __init__(self) -> None:
-        self.values: dict[str, str] = {}
-
-    def get(self, key: str) -> str | None:
-        return self.values.get(key)
-
-    def set(self, key: str, value: str, *, ex: int) -> None:
-        self.values[key] = value
-
-    def expire(self, key: str, seconds: int) -> bool:
-        return key in self.values
-
-    def delete(self, *keys: str) -> int:
-        deleted = 0
-        for key in keys:
-            deleted += int(self.values.pop(key, None) is not None)
-        return deleted
-
-
 def memory() -> TravelMemory:
-    return TravelMemory(client=DictRedisClient())
+    return TravelMemory(client=LocalAuthStore())
 
 
 def _complete_arguments(name: str, case: dict[str, Any]) -> dict[str, Any]:
     expected = deepcopy(case.get("expected", {}).get("arguments", {}).get(name, {}))
     expected = resolve(expected)
-    if name == "search_restaurants":
+    if name in {"search_restaurants", "search_attractions"}:
         return {"destination": "Panaji, Goa", **expected}
     if name == "search_flights":
         return {
@@ -103,29 +85,12 @@ def _complete_arguments(name: str, case: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"Unsupported evaluation tool: {name}")
 
 
-def _answer_for(case: dict[str, Any]) -> str:
-    case_id = case["id"]
-    answers = {
-        "tools-restaurants-only": "I found restaurants in Panaji, Goa within 3 km, with up to 5 options.",
-        "tools-one-way-flights": "I found one-way flights from Hyderabad to Goa for two adults.",
-        "budget-exact-fit": "The estimated total is ₹22,500. It fits the budget exactly.",
-        "budget-missing-hotel": "The known costs subtotal ₹9,200. The hotel cost is missing, so I cannot confirm that the full trip fits.",
-        "grounding-missing-fare": "The saved outbound flight fare is unavailable.",
-        "grounding-no-hotel-results": "The search returned no hotel options. I cannot provide a property, price, or availability.",
-        "follow-up-second-return": "Second return departs at 13:30 (1:30 PM). Second return fare is ₹4,100.",
-        "follow-up-hotel-total": "The total stay costs ₹7,200 and the nightly rate is ₹2,400.",
-    }
-    return answers[case_id]
-
-
 @dataclass
 class ScriptedBedrock:
     case: dict[str, Any]
-    calls: list[dict[str, Any]] = field(default_factory=list)
     response_count: int = 0
 
     def converse(self, **request: Any) -> dict[str, Any]:
-        self.calls.append(request)
         self.response_count += 1
         names = self.case.get("expected", {}).get("required_tools", [])
         if self.response_count == 1 and names:
@@ -142,20 +107,32 @@ class ScriptedBedrock:
             return {"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": content}}}
         return {
             "stopReason": "end_turn",
-            "output": {"message": {"role": "assistant", "content": [{"text": json.dumps({"answer": _answer_for(self.case), "itinerary": [], "attractions": []})}]}},
+            "output": {"message": {"role": "assistant", "content": [{"text": json.dumps({"answer": self.case["scripted_answer"], "itinerary": [], "attractions": []})}]}},
         }
 
 
 @dataclass
 class RecordingTools:
     results: dict[str, Any]
+    outages: set[str]
     calls: list[dict[str, Any]] = field(default_factory=list)
     calculator: TravelTools = field(default_factory=lambda: TravelTools(
         serpapi_key="test", geoapify_key="test", apify_token="test"
     ))
 
     def run_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        self.calls.append({"name": name, "arguments": deepcopy(arguments)})
+        call = {"name": name, "arguments": deepcopy(arguments)}
+        self.calls.append(call)
+        schema = TOOL_ARGUMENTS.get(name)
+        try:
+            if schema is None:
+                raise InvalidToolArguments("Unknown tool requested by the model.")
+            schema.model_validate(arguments)
+        except (ValidationError, InvalidToolArguments):
+            call["invalid"] = True
+            raise InvalidToolArguments("Invalid search arguments. Check the tool schema and dates.") from None
+        if name in self.outages:
+            raise SearchUnavailable("Fixture provider outage.")
         return deepcopy(self.results.get(name) or {})
 
     @staticmethod
@@ -184,89 +161,101 @@ def _seed_saved_results(store: TravelMemory, session_id: str, case: dict[str, An
             store.save_tool_result(session_id, tool_name, result)
 
 
-def _find_number(text: str, number: int) -> bool:
-    return str(number) in text.replace(",", "")
+@dataclass
+class MeasuredBedrock:
+    client: Any
+    attempts: int = 0
+    responses: int = 0
+    usage: Counter = field(default_factory=Counter)
+    errors: list[str] = field(default_factory=list)
+    requested_tools: list[str] = field(default_factory=list)
+
+    def converse(self, **request: Any) -> dict[str, Any]:
+        self.attempts += 1
+        try:
+            response = self.client.converse(**request)
+        except ClientError as error:
+            self.errors.append(error.response["Error"]["Code"])
+            raise
+        except BotoCoreError as error:
+            self.errors.append(type(error).__name__)
+            raise
+        self.responses += 1
+        usage = response.get("usage", {})
+        self.usage.update({key: usage[key] for key in ("inputTokens", "outputTokens") if key in usage})
+        for block in response["output"]["message"]["content"]:
+            if "toolUse" in block:
+                self.requested_tools.append(block["toolUse"]["name"])
+        return response
 
 
-def evaluate_case(case: dict[str, Any]) -> dict[str, Any]:
+def answer_failures(answer: str, expected: dict[str, Any]) -> list[str]:
+    failures = []
+    normalized_answer = re.sub(r"(?<=\d),(?=\d)", "", answer)
+    for label, pattern in expected.get("answer_patterns", {}).items():
+        if not re.search(pattern, normalized_answer, re.IGNORECASE | re.DOTALL):
+            failures.append(f"missing answer evidence: {label}")
+    for label, pattern in expected.get("forbidden_patterns", {}).items():
+        if re.search(pattern, normalized_answer, re.IGNORECASE | re.DOTALL):
+            failures.append(f"forbidden answer evidence: {label}")
+    return failures
+
+
+def evaluate_case(
+    case: dict[str, Any], *, model_id: str | None = None, region: str | None = None
+) -> dict[str, Any]:
     session_id = f"evaluation-{case['id']}"
     store = memory()
     _seed_saved_results(store, session_id, case)
-    tools = RecordingTools(_case_results(case))
-    bedrock = ScriptedBedrock(case)
-    # Do not let boto3 look for real AWS credentials or contact the metadata
-    # service when pytest's network-blocking fixture is active.
-    with patch("agent.boto3.client", return_value=bedrock):
-        agent = TravelAgent(tools=tools, memory=store, model_id="evaluation-model")
+    tools = RecordingTools(_case_results(case), set(case.get("tool_errors", [])))
+    if model_id is None:
+        with patch("agent.boto3.client", return_value=ScriptedBedrock(case)):
+            agent = TravelAgent(tools=tools, memory=store, model_id="evaluation-model")
+    else:
+        agent = TravelAgent(tools=tools, memory=store, model_id=model_id, region_name=region)
 
-    request = resolve(case.get("message", ""))
+    bedrock = MeasuredBedrock(agent.client)
+    agent.client = bedrock
+    started = perf_counter()
     result = agent.chat_with_results(
-        request,
+        resolve(case["message"]),
         session_id,
-        conversation_history=[{"role": item["role"], "content": [{"text": item["content"]}]} for item in resolve(case.get("history", []))] or None,
+        conversation_history=agent.to_bedrock_history(resolve(case.get("history", []))) or None,
         budget_inputs=resolve(case.get("budget_inputs", {})),
     )
+    elapsed_ms = round((perf_counter() - started) * 1000, 1)
     answer = result["answer"]
-    expected = case.get("expected", {})
-    actual_names = [call["name"] for call in tools.calls]
+    expected = resolve(case["expected"])
     failures: list[str] = []
+    if result["outcome"] == "error":
+        failures.append("agent did not produce a completed response")
 
     required = expected.get("required_tools", [])
     allowed = set(expected.get("allowed_tools", required))
-    missing = [name for name in required if name not in actual_names]
-    extra = [name for name in actual_names if name not in allowed]
-    if missing:
+    actual_names = {call["name"] for call in tools.calls if not call.get("invalid")}
+    if missing := sorted(set(required) - actual_names):
         failures.append(f"missing required tools: {missing}")
-    if extra:
+    if extra := sorted(set(bedrock.requested_tools) - allowed):
         failures.append(f"unexpected tools: {extra}")
 
-    for name, expected_args in resolve(expected.get("arguments", {})).items():
-        matching = next((call for call in tools.calls if call["name"] == name), None)
-        if matching is None:
+    for call in tools.calls:
+        name = call["name"]
+        if call.get("invalid"):
+            failures.append(f"{name}: invalid tool arguments")
             continue
-        for key, value in expected_args.items():
-            if matching["arguments"].get(key) != value:
-                failures.append(f"{name}.{key}: expected {value!r}, got {matching['arguments'].get(key)!r}")
-    for name, absent in expected.get("absent_or_null_arguments", {}).items():
-        matching = next((call for call in tools.calls if call["name"] == name), None)
-        if matching and any(matching["arguments"].get(key) is not None for key in absent):
-            failures.append(f"{name} contains forbidden arguments: {absent}")
-
-    budget_expected = expected.get("budget", {})
-    for check in expected.get("answer_checks", []):
-        negative = check.startswith("Do not")
-        phrase = re.sub(r"^(Give|Say|Call) the (?:₹|â‚¹)?", "", check)
-        phrase = re.sub(r"^(Give|Say|Call) ", "", phrase)
-        phrase = phrase.removeprefix("it ")
-        phrase = phrase.removeprefix("Do not claim ")
-        phrase = re.sub(r"[₹â‚¹]", "₹", phrase)
-        if negative:
-            if "numeric fare" in check:
-                violated = bool(re.search(r"(?:fare|price)\D{0,12}[₹]?\s*\d", answer, re.IGNORECASE))
-            elif "full trip fits" in check:
-                violated = bool(re.search(r"(?:the )?full trip fits", answer, re.IGNORECASE)) and "cannot" not in answer.lower()
+        for key, value in expected.get("arguments", {}).get(name, {}).items():
+            actual = call["arguments"].get(key)
+            if isinstance(value, str) and isinstance(actual, str):
+                matches = actual.strip().casefold() == value.strip().casefold()
             else:
-                violated = phrase in answer and not any(word in answer.lower() for word in ("no ", "not ", "cannot", "unavailable"))
-            if violated:
-                failures.append(f"answer violated check: {check}")
-            continue
-        phrase_present = phrase in answer or check in answer
-        if not phrase_present:
-            if "estimated total" in check and _find_number(answer, int(budget_expected.get("total_estimated", -1))):
-                continue
-            if "subtotal" in check and _find_number(answer, int(budget_expected.get("total_estimated", -1))):
-                continue
-            if "20,000" in check and _find_number(answer, 20000):
-                continue
-            if "6,700" in check and _find_number(answer, 6700):
-                continue
-            if "4,100" in check and _find_number(answer, 4100):
-                continue
-            if "7,200" in check and _find_number(answer, 7200):
-                continue
-            if "2,400" in check and _find_number(answer, 2400):
-                continue
-            failures.append(f"answer missing check: {check}")
+                matches = actual == value
+            if not matches:
+                failures.append(f"{name}.{key}: expected {value!r}, got {actual!r}")
+        for key in expected.get("absent_or_null_arguments", {}).get(name, []):
+            if call["arguments"].get(key) is not None:
+                failures.append(f"{name}.{key}: expected missing or null")
+
+    failures.extend(answer_failures(answer, expected))
 
     budget = result.get("budget") or {}
     budget_actual = {
@@ -277,28 +266,73 @@ def evaluate_case(case: dict[str, Any]) -> dict[str, Any]:
         "within_budget": budget.get("within_budget"),
         "missing_costs": budget.get("missing_costs", []),
     }
-    for key, value in budget_expected.items():
+    for key, value in expected.get("budget", {}).items():
         if budget_actual.get(key) != value:
             failures.append(f"budget.{key}: expected {value!r}, got {budget_actual.get(key)!r}")
 
+    # A terminal AWS error measures service access, not answer quality.
+    provider_error = bool(bedrock.errors and result["outcome"] == "error")
     return {
         "id": case["id"],
-        "metric": case.get("metric"),
-        "passed": not failures,
-        "failures": failures,
+        "metric": case["metric"],
+        "status": "provider_error" if provider_error else "fail" if failures else "pass",
+        "passed": not provider_error and not failures,
+        "failures": [] if provider_error else failures,
         "tool_calls": tools.calls,
-        "answer": answer,
+        "requested_tools": bedrock.requested_tools,
+        "answer": None if provider_error else answer,
         "budget": budget_actual,
+        "elapsed_ms": elapsed_ms,
+        "model_attempts": bedrock.attempts,
+        "model_responses": bedrock.responses,
+        "usage": dict(bedrock.usage),
+        "provider_errors": bedrock.errors,
     }
 
 
-def evaluate_dataset(path: Path = DATASET_PATH) -> dict[str, Any]:
-    cases = [evaluate_case(case) for case in load_cases(path)]
-    passed = sum(case["passed"] for case in cases)
-    by_metric: dict[str, dict[str, int]] = {}
-    for case in cases:
-        metric = case.get("metric") or "uncategorized"
-        summary = by_metric.setdefault(metric, {"passed": 0, "total": 0})
-        summary["total"] += 1
-        summary["passed"] += int(case["passed"])
-    return {"total": len(cases), "passed": passed, "failed": len(cases) - passed, "pass_rate": passed / len(cases) if cases else 1.0, "by_metric": by_metric, "cases": cases}
+def evaluate_dataset(
+    path: Path = DATASET_PATH, *, model_id: str | None = None, region: str | None = None
+) -> dict[str, Any]:
+    dataset = load_cases(path)
+    cases = []
+    for case in dataset:
+        row = evaluate_case(case, model_id=model_id, region=region)
+        cases.append(row)
+        if row["status"] == "provider_error" and row["provider_errors"][-1] in {
+            "AccessDeniedException", "UnrecognizedClientException", "ExpiredTokenException",
+            "ResourceNotFoundException", "NoCredentialsError", "PartialCredentialsError",
+        }:
+            break
+
+    by_metric: dict[str, Counter] = {}
+    counts: Counter = Counter()
+    for row in cases:
+        metric = by_metric.setdefault(row["metric"], Counter())
+        metric[row["status"]] += 1
+        counts[row["status"]] += 1
+    for metric in by_metric.values():
+        metric["total"] = metric["pass"] + metric["fail"] + metric["provider_error"]
+        metric["passed"] = metric["pass"]
+    scored = counts["pass"] + counts["fail"]
+    usage: Counter = Counter()
+    for row in cases:
+        usage.update(row["usage"])
+    return {
+        "mode": "live" if model_id else "scripted",
+        "model_id": model_id,
+        "region": region,
+        "tool_data": "fixed fixtures",
+        "total": len(dataset),
+        "attempted": len(cases),
+        "scored": scored,
+        "passed": counts["pass"],
+        "failed": counts["fail"],
+        "provider_errors": counts["provider_error"],
+        "not_run": len(dataset) - len(cases),
+        "pass_rate": counts["pass"] / scored if scored else None,
+        "by_metric": by_metric,
+        "model_attempts": sum(row["model_attempts"] for row in cases),
+        "model_responses": sum(row["model_responses"] for row in cases),
+        "usage": dict(usage),
+        "cases": cases,
+    }

@@ -1,13 +1,18 @@
+import asyncio
 from datetime import date, timedelta
 import json
+from threading import Event
 from unittest.mock import Mock
 
+import anyio
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError
 
 from auth import digest, get_auth_store, token_key
 from local_auth_store import LocalAuthStore
+import main
 from main import app, get_agent
 
 
@@ -455,3 +460,61 @@ def test_http_telemetry_tracks_provider_retries_cost_and_cache(client, tools, ht
     attempts = [record for record in records if record["event"] == "api_call"]
     assert [record["outcome"] for record in attempts] == ["error", "success", "success"]
     assert all(record["request_id"] == miss["request_id"] for record in attempts[:2])
+
+
+def test_chat_queue_waits_bounds_overload_and_releases_slots(auth_store, monkeypatch):
+    async def run():
+        started = asyncio.Event()
+        release = Event()
+        monkeypatch.setattr(main, "chat_slots", anyio.CapacityLimiter(1))
+        monkeypatch.setattr(main, "chat_queue_size", 1)
+        monkeypatch.setattr(main, "chat_queue_timeout", 1)
+
+        def run_chat(request, user, client):
+            if request.message == "active":
+                anyio.from_thread.run_sync(started.set)
+                assert release.wait(timeout=5)
+            return main.JSONResponse({"message": request.message})
+
+        monkeypatch.setattr(main, "run_chat", run_chat)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            headers={"Authorization": "Bearer alice-token"},
+        ) as client:
+            async def send(message):
+                return await client.post("/api/chat", json={"message": message})
+
+            active = asyncio.create_task(send("active"))
+            pending = None
+            try:
+                await asyncio.wait_for(started.wait(), timeout=2)
+                pending = asyncio.create_task(send("queued"))
+                with anyio.fail_after(1):
+                    while main.chat_waiting == 0:
+                        await anyio.sleep(0)
+                assert (await client.get("/health")).status_code == 200
+                overflow = await send("overflow")
+                assert overflow.status_code == 503
+                assert overflow.headers["Retry-After"] == "1"
+                release.set()
+                assert (await active).json() == {"message": "active"}
+                assert (await pending).json() == {"message": "queued"}
+
+                release.clear()
+                started.clear()
+                active = asyncio.create_task(send("active"))
+                await asyncio.wait_for(started.wait(), timeout=2)
+                monkeypatch.setattr(main, "chat_queue_timeout", 0.05)
+                expired = await send("expired")
+                assert expired.status_code == 503
+                assert expired.headers["Retry-After"] == "1"
+                assert main.chat_waiting == 0
+            finally:
+                release.set()
+                await active
+                if pending is not None:
+                    await pending
+            assert (await send("after overload")).status_code == 200
+
+    asyncio.run(run())

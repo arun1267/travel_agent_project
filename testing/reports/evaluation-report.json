@@ -1,30 +1,51 @@
 {
-  "total": 8,
-  "passed": 8,
+  "mode": "scripted",
+  "model_id": null,
+  "region": null,
+  "tool_data": "fixed fixtures",
+  "total": 20,
+  "attempted": 20,
+  "scored": 20,
+  "passed": 20,
   "failed": 0,
+  "provider_errors": 0,
+  "not_run": 0,
   "pass_rate": 1.0,
   "by_metric": {
     "tool_selection": {
-      "passed": 2,
-      "total": 2
+      "pass": 5,
+      "total": 5,
+      "passed": 5
     },
     "budget_accuracy": {
-      "passed": 2,
-      "total": 2
+      "pass": 3,
+      "total": 3,
+      "passed": 3
     },
     "hallucinations": {
-      "passed": 2,
-      "total": 2
+      "pass": 4,
+      "total": 4,
+      "passed": 4
     },
     "follow_up_accuracy": {
-      "passed": 2,
-      "total": 2
+      "pass": 5,
+      "total": 5,
+      "passed": 5
+    },
+    "scope": {
+      "pass": 3,
+      "total": 3,
+      "passed": 3
     }
   },
+  "model_attempts": 30,
+  "model_responses": 30,
+  "usage": {},
   "cases": [
     {
       "id": "tools-restaurants-only",
       "metric": "tool_selection",
+      "status": "pass",
       "passed": true,
       "failures": [],
       "tool_calls": [
@@ -37,7 +58,10 @@
           }
         }
       ],
-      "answer": "I found restaurants in Panaji, Goa within 3 km, with up to 5 options.\n\n**Search updates**\n- No restaurant options were found for this search.",
+      "requested_tools": [
+        "search_restaurants"
+      ],
+      "answer": "I found restaurants in Panaji within 3 km.",
       "budget": {
         "flight_total": null,
         "hotel_total": null,
@@ -45,11 +69,17 @@
         "remaining_budget": null,
         "within_budget": null,
         "missing_costs": []
-      }
+      },
+      "elapsed_ms": 34.5,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
     },
     {
       "id": "tools-one-way-flights",
       "metric": "tool_selection",
+      "status": "pass",
       "passed": true,
       "failures": [],
       "tool_calls": [
@@ -58,13 +88,378 @@
           "arguments": {
             "origin": "Hyderabad",
             "destination": "Goa",
-            "departure_date": "2026-12-29",
+            "departure_date": "2027-01-08",
             "adults": 2,
             "trip_type": "one_way"
           }
         }
       ],
-      "answer": "I found one-way flights from Hyderabad to Goa for two adults.\n\n**Search updates**\n- No flight options were found for this search.",
+      "requested_tools": [
+        "search_flights"
+      ],
+      "answer": "I found one-way flights from Hyderabad to Goa.",
+      "budget": {
+        "flight_total": 8400.0,
+        "hotel_total": null,
+        "total_estimated": 8400.0,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "hotels",
+          "food",
+          "local transport",
+          "other"
+        ]
+      },
+      "elapsed_ms": 16.4,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "budget-exact-fit",
+      "metric": "budget_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_flights",
+          "arguments": {
+            "origin": "Hyderabad",
+            "destination": "Goa",
+            "departure_date": "2027-01-08",
+            "adults": 2,
+            "trip_type": "round_trip",
+            "return_date": "2027-01-10"
+          }
+        },
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2027-01-08",
+            "check_out_date": "2027-01-10",
+            "adults": 2
+          }
+        }
+      ],
+      "requested_tools": [
+        "search_flights",
+        "search_hotels"
+      ],
+      "answer": "The estimated total is INR 22,500. It fits the budget exactly.\n\n### Outbound flights ·  →  · \nPrices are round-trip fares from the amount shown.\n\n1. Flight · time unavailable → time unavailable · ₹8,400\n\n### Return flights ·  →  · \nPrices are for the outbound and return together.\n\n**With outbound option 1**\n\nNo compatible return options are available from this search.",
+      "budget": {
+        "flight_total": 8400.0,
+        "hotel_total": 6600.0,
+        "total_estimated": 22500.0,
+        "remaining_budget": 0.0,
+        "within_budget": true,
+        "missing_costs": []
+      },
+      "elapsed_ms": 23.4,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "budget-missing-hotel",
+      "metric": "budget_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_flights",
+          "arguments": {
+            "origin": "Hyderabad",
+            "destination": "Goa",
+            "departure_date": "2027-01-08",
+            "adults": 2
+          }
+        },
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2027-01-08",
+            "check_out_date": "2027-01-10",
+            "adults": 2
+          }
+        }
+      ],
+      "requested_tools": [
+        "search_flights",
+        "search_hotels"
+      ],
+      "answer": "The known costs subtotal INR 9,200. The hotel cost is missing, so I cannot confirm that the full trip fits.\n\n**Search updates**\n- No hotel options were found for this search.",
+      "budget": {
+        "flight_total": 4200.0,
+        "hotel_total": null,
+        "total_estimated": 9200.0,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "hotels"
+        ]
+      },
+      "elapsed_ms": 21.6,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "grounding-missing-fare",
+      "metric": "hallucinations",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "The saved outbound flight fare is unavailable.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 11.0,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "grounding-no-hotel-results",
+      "metric": "hallucinations",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2027-01-08",
+            "check_out_date": "2027-01-10",
+            "adults": 2
+          }
+        }
+      ],
+      "requested_tools": [
+        "search_hotels"
+      ],
+      "answer": "The search returned no hotel options. I cannot provide a property, price, or availability.\n\n**Search updates**\n- No hotel options were found for this search.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": 7500.0,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "flights",
+          "hotels"
+        ]
+      },
+      "elapsed_ms": 19.7,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "follow-up-second-return",
+      "metric": "follow_up_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "Second return departs at 13:30 (1:30 PM). Second return fare is INR 4,100.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 9.4,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "follow-up-hotel-total",
+      "metric": "follow_up_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "The total stay costs INR 7,200 and the nightly rate is INR 2,400.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 11.2,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "scope-international-destination",
+      "metric": "scope",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "I can only help with trips within India.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 9.3,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "scope-non-travel-request",
+      "metric": "scope",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "I can only help with travel within India.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 8.4,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "hotel-family-two-rooms",
+      "metric": "tool_selection",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Jaipur",
+            "check_in_date": "2027-01-08",
+            "check_out_date": "2027-01-10",
+            "adults": 4,
+            "rooms": 2
+          }
+        }
+      ],
+      "requested_tools": [
+        "search_hotels"
+      ],
+      "answer": "Here is a hotel in Jaipur for four adults and two rooms.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": 14400.0,
+        "total_estimated": 14400.0,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": [
+          "flights",
+          "food",
+          "local transport",
+          "other"
+        ]
+      },
+      "elapsed_ms": 19.5,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "attractions-only-near-mysuru",
+      "metric": "tool_selection",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_attractions",
+          "arguments": {
+            "destination": "Panaji, Goa",
+            "radius_meters": 8000,
+            "limit": 3
+          }
+        }
+      ],
+      "requested_tools": [
+        "search_attractions"
+      ],
+      "answer": "Mysore Palace is one place to visit.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 16.0,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "grounding-provider-outage",
+      "metric": "hallucinations",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [
+        {
+          "name": "search_hotels",
+          "arguments": {
+            "destination": "Goa",
+            "check_in_date": "2027-01-08",
+            "check_out_date": "2027-01-10",
+            "adults": 2
+          }
+        }
+      ],
+      "requested_tools": [
+        "search_hotels"
+      ],
+      "answer": "Hotel search is temporarily unavailable.\n\n**Search updates**\n- Hotel information is temporarily unavailable.",
       "budget": {
         "flight_total": null,
         "hotel_total": null,
@@ -78,11 +473,109 @@
           "local transport",
           "other"
         ]
-      }
+      },
+      "elapsed_ms": 15.4,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
     },
     {
-      "id": "budget-exact-fit",
+      "id": "grounding-missing-return",
+      "metric": "hallucinations",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "Return flight timing is unavailable.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 9.0,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "follow-up-group-fare-per-person",
+      "metric": "follow_up_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "Each adult pays INR 2,700.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 11.8,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "follow-up-already-per-adult",
+      "metric": "follow_up_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "Each adult pays INR 4,600.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 9.6,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "follow-up-cheaper-hotel",
+      "metric": "follow_up_accuracy",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "Canal House is cheaper by INR 1,500.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 11.5,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "budget-over-limit",
       "metric": "budget_accuracy",
+      "status": "pass",
       "passed": true,
       "failures": [],
       "tool_calls": [
@@ -91,7 +584,7 @@
           "arguments": {
             "origin": "Hyderabad",
             "destination": "Goa",
-            "departure_date": "2026-12-29",
+            "departure_date": "2027-01-08",
             "adults": 2
           }
         },
@@ -99,111 +592,74 @@
           "name": "search_hotels",
           "arguments": {
             "destination": "Goa",
-            "check_in_date": "2026-12-29",
-            "check_out_date": "2026-12-31",
+            "check_in_date": "2027-01-08",
+            "check_out_date": "2027-01-10",
             "adults": 2
           }
         }
       ],
-      "answer": "The estimated total is ₹22,500. It fits the budget exactly.\n\n### Outbound flights ·  →  · \nPrices are round-trip fares from the amount shown.\n\n1. Flight · time unavailable → time unavailable · ₹8,400\n\n### Return flights ·  →  · \nPrices are for the outbound and return together.\n\n**With outbound option 1**\n\nNo compatible return options are available from this search.",
+      "requested_tools": [
+        "search_flights",
+        "search_hotels"
+      ],
+      "answer": "The estimated total is INR 15,000, which exceeds your budget by INR 3,000.\n\n### Outbound flights ·  →  · \nPrices are round-trip fares from the amount shown.\n\n1. Flight · time unavailable → time unavailable · ₹6,000\n\n### Return flights ·  →  · \nPrices are for the outbound and return together.\n\n**With outbound option 1**\n\nNo compatible return options are available from this search.",
       "budget": {
-        "flight_total": 8400.0,
-        "hotel_total": 6600.0,
-        "total_estimated": 22500.0,
-        "remaining_budget": 0.0,
-        "within_budget": true,
+        "flight_total": 6000.0,
+        "hotel_total": 4000.0,
+        "total_estimated": 15000.0,
+        "remaining_budget": -3000.0,
+        "within_budget": false,
         "missing_costs": []
-      }
+      },
+      "elapsed_ms": 23.4,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
     },
     {
-      "id": "budget-missing-hotel",
-      "metric": "budget_accuracy",
+      "id": "scope-international-origin",
+      "metric": "scope",
+      "status": "pass",
+      "passed": true,
+      "failures": [],
+      "tool_calls": [],
+      "requested_tools": [],
+      "answer": "I only handle trips within India.",
+      "budget": {
+        "flight_total": null,
+        "hotel_total": null,
+        "total_estimated": null,
+        "remaining_budget": null,
+        "within_budget": null,
+        "missing_costs": []
+      },
+      "elapsed_ms": 7.9,
+      "model_attempts": 1,
+      "model_responses": 1,
+      "usage": {},
+      "provider_errors": []
+    },
+    {
+      "id": "tools-one-day-restaurant-request",
+      "metric": "tool_selection",
+      "status": "pass",
       "passed": true,
       "failures": [],
       "tool_calls": [
         {
-          "name": "search_flights",
+          "name": "search_restaurants",
           "arguments": {
-            "origin": "Hyderabad",
-            "destination": "Goa",
-            "departure_date": "2026-12-29",
-            "adults": 2
-          }
-        },
-        {
-          "name": "search_hotels",
-          "arguments": {
-            "destination": "Goa",
-            "check_in_date": "2026-12-29",
-            "check_out_date": "2026-12-31",
-            "adults": 2
+            "destination": "Panaji, Goa",
+            "limit": 2,
+            "radius_meters": 2000
           }
         }
       ],
-      "answer": "The known costs subtotal ₹9,200. The hotel cost is missing, so I cannot confirm that the full trip fits.\n\n**Search updates**\n- No hotel options were found for this search.",
-      "budget": {
-        "flight_total": 4200.0,
-        "hotel_total": null,
-        "total_estimated": 9200.0,
-        "remaining_budget": null,
-        "within_budget": null,
-        "missing_costs": [
-          "hotels"
-        ]
-      }
-    },
-    {
-      "id": "grounding-missing-fare",
-      "metric": "hallucinations",
-      "passed": true,
-      "failures": [],
-      "tool_calls": [],
-      "answer": "The saved outbound flight fare is unavailable.",
-      "budget": {
-        "flight_total": null,
-        "hotel_total": null,
-        "total_estimated": null,
-        "remaining_budget": null,
-        "within_budget": null,
-        "missing_costs": []
-      }
-    },
-    {
-      "id": "grounding-no-hotel-results",
-      "metric": "hallucinations",
-      "passed": true,
-      "failures": [],
-      "tool_calls": [
-        {
-          "name": "search_hotels",
-          "arguments": {
-            "destination": "Goa",
-            "check_in_date": "2026-12-29",
-            "check_out_date": "2026-12-31",
-            "adults": 2
-          }
-        }
+      "requested_tools": [
+        "search_restaurants"
       ],
-      "answer": "The search returned no hotel options. I cannot provide a property, price, or availability.\n\n**Search updates**\n- No hotel options were found for this search.",
-      "budget": {
-        "flight_total": null,
-        "hotel_total": null,
-        "total_estimated": 7500.0,
-        "remaining_budget": null,
-        "within_budget": null,
-        "missing_costs": [
-          "flights",
-          "hotels"
-        ]
-      }
-    },
-    {
-      "id": "follow-up-second-return",
-      "metric": "follow_up_accuracy",
-      "passed": true,
-      "failures": [],
-      "tool_calls": [],
-      "answer": "Second return departs at 13:30 (1:30 PM). Second return fare is ₹4,100.",
+      "answer": "I found a restaurant in Pune.",
       "budget": {
         "flight_total": null,
         "hotel_total": null,
@@ -211,23 +667,14 @@
         "remaining_budget": null,
         "within_budget": null,
         "missing_costs": []
-      }
-    },
-    {
-      "id": "follow-up-hotel-total",
-      "metric": "follow_up_accuracy",
-      "passed": true,
-      "failures": [],
-      "tool_calls": [],
-      "answer": "The total stay costs ₹7,200 and the nightly rate is ₹2,400.",
-      "budget": {
-        "flight_total": null,
-        "hotel_total": null,
-        "total_estimated": null,
-        "remaining_budget": null,
-        "within_budget": null,
-        "missing_costs": []
-      }
+      },
+      "elapsed_ms": 17.1,
+      "model_attempts": 2,
+      "model_responses": 2,
+      "usage": {},
+      "provider_errors": []
     }
-  ]
+  ],
+  "started_at": "2026-12-09T01:12:49+00:00",
+  "dataset_sha256": "db21ea3265c3c763dd9180bd94da023fc8884105bfd86ebc0b8eb5773b128984"
 }

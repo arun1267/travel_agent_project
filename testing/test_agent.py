@@ -7,21 +7,14 @@ from botocore.exceptions import ClientError, ReadTimeoutError
 from redis.exceptions import ConnectionError
 
 from agent import TravelAgent
+from local_auth_store import LocalAuthStore
 from memory import TravelMemory
 from tools import SearchUnavailable
 
 
 @pytest.fixture
 def memory(monkeypatch):
-    values = {}
-    client = Mock()
-    client.get.side_effect = values.get
-
-    def save(key, value, *, ex):
-        values[key] = value
-
-    client.set.side_effect = save
-    client.exists.side_effect = values.__contains__
+    client = Mock(spec=LocalAuthStore, wraps=LocalAuthStore())
     monkeypatch.setattr("memory.redis.from_url", Mock(return_value=client))
     return TravelMemory()
 

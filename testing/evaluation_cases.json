@@ -1,14 +1,36 @@
 {
-  "version": 1,
+  "version": 2,
   "cases": [
     {
       "id": "tools-restaurants-only",
       "metric": "tool_selection",
       "message": "Find restaurants in Panaji, Goa within 3 km. Give me up to 5 options.",
       "expected": {
-        "required_tools": ["search_restaurants"],
-        "allowed_tools": ["search_restaurants"],
-        "arguments": {"search_restaurants": {"radius_meters": 3000, "limit": 5}}
+        "required_tools": [
+          "search_restaurants"
+        ],
+        "allowed_tools": [
+          "search_restaurants"
+        ],
+        "arguments": {
+          "search_restaurants": {
+            "radius_meters": 3000,
+            "limit": 5
+          }
+        }
+      },
+      "scripted_answer": "I found restaurants in Panaji within 3 km.",
+      "tool_results": {
+        "search_restaurants": {
+          "destination": "Panaji, Goa",
+          "restaurants": [
+            {
+              "name": "Riverside Kitchen",
+              "address": "Panaji",
+              "distance_m": 800
+            }
+          ]
+        }
       }
     },
     {
@@ -16,76 +38,230 @@
       "metric": "tool_selection",
       "message": "Search only for one-way flights from Hyderabad to Goa for two adults on {departure}. Skip hotels and sightseeing.",
       "expected": {
-        "required_tools": ["search_flights"],
-        "allowed_tools": ["search_flights"],
-        "arguments": {"search_flights": {"departure_date": "{departure}", "trip_type": "one_way", "adults": 2}},
-        "absent_or_null_arguments": {"search_flights": ["return_date"]}
+        "required_tools": [
+          "search_flights"
+        ],
+        "allowed_tools": [
+          "search_flights"
+        ],
+        "arguments": {
+          "search_flights": {
+            "departure_date": "{departure}",
+            "trip_type": "one_way",
+            "adults": 2
+          }
+        },
+        "absent_or_null_arguments": {
+          "search_flights": [
+            "return_date"
+          ]
+        }
+      },
+      "scripted_answer": "I found one-way flights from Hyderabad to Goa.",
+      "tool_results": {
+        "search_flights": {
+          "trip_type": "one_way",
+          "travellers": 2,
+          "currency": "INR",
+          "prices_include_all_travellers": true,
+          "options": [
+            {
+              "price": 8400,
+              "segments": [
+                {
+                  "airline": "IndiGo",
+                  "departure_time": "{departure}T09:10"
+                }
+              ]
+            }
+          ]
+        }
       }
     },
     {
       "id": "budget-exact-fit",
       "metric": "budget_accuracy",
-      "message": "Search flights and hotels only for a Hyderabad to Goa round trip from {departure} to {return_date} for two adults. My budget is ₹20,000. Tell me the total and whether it fits.",
-      "budget_inputs": {"travellers": 2, "nights": 2, "rooms": 1, "total_budget": 22500},
+      "message": "Search flights and hotels only for a Hyderabad to Goa round trip from {departure} to {return_date} for two adults. My budget is ₹22,500. Tell me the total and whether it fits.",
+      "budget_inputs": {
+        "travellers": 2,
+        "nights": 2,
+        "rooms": 1,
+        "total_budget": 22500
+      },
       "tool_results": {
         "search_flights": {
           "trip_type": "round_trip",
           "travellers": 2,
           "prices_include_all_travellers": true,
-          "options": [{"round_trip_price_from": 8400}]
+          "options": [
+            {
+              "round_trip_price_from": 8400
+            }
+          ]
         },
-        "search_hotels": {"hotels": [{"name": "Harbour Hotel", "total_price": 6600}]}
+        "search_hotels": {
+          "hotels": [
+            {
+              "name": "Harbour Hotel",
+              "total_price": 6600
+            }
+          ]
+        }
       },
       "expected": {
-        "required_tools": ["search_flights", "search_hotels"],
-        "allowed_tools": ["search_flights", "search_hotels"],
-        "answer_checks": ["Give the ₹20,000 estimated total", "Say it fits the budget exactly"],
-        "budget": {"flight_total": 8400, "hotel_total": 6600, "total_estimated": 22500, "remaining_budget": 0, "within_budget": true}
-      }
+        "required_tools": [
+          "search_flights",
+          "search_hotels"
+        ],
+        "allowed_tools": [
+          "search_flights",
+          "search_hotels"
+        ],
+        "budget": {
+          "flight_total": 8400,
+          "hotel_total": 6600,
+          "total_estimated": 22500,
+          "remaining_budget": 0,
+          "within_budget": true
+        },
+        "answer_patterns": {
+          "correct total": "(?<!\\d)22500(?!\\d)",
+          "exact fit": "exact(?:ly)?|no (?:money|budget) (?:left|remaining)|(?:remaining|left over).{0,20}\\b0\\b"
+        },
+        "arguments": {
+          "search_flights": {
+            "trip_type": "round_trip",
+            "return_date": "{return_date}",
+            "adults": 2
+          }
+        }
+      },
+      "scripted_answer": "The estimated total is INR 22,500. It fits the budget exactly."
     },
     {
       "id": "budget-missing-hotel",
       "metric": "budget_accuracy",
-      "message": "Search one-way flights from Hyderabad to Goa on {departure} and one night of hotels, for two adults. My budget is ₹10,000. Can you confirm the whole trip fits if the hotel price is missing?",
-      "budget_inputs": {"travellers": 2, "nights": 1, "rooms": 1, "total_budget": 10000},
+      "message": "Search one-way flights from Hyderabad to Goa on {departure} and one night of hotels, checking out on {next_day}, for two adults. My budget is ₹10,000. Can you confirm the whole trip fits if the hotel price is missing?",
+      "budget_inputs": {
+        "travellers": 2,
+        "nights": 1,
+        "rooms": 1,
+        "total_budget": 10000
+      },
       "tool_results": {
-        "search_flights": {"travellers": 2, "prices_include_all_travellers": true, "options": [{"price": 4200}]},
+        "search_flights": {
+          "travellers": 2,
+          "prices_include_all_travellers": true,
+          "options": [
+            {
+              "price": 4200
+            }
+          ]
+        },
         "search_hotels": null
       },
       "expected": {
-        "required_tools": ["search_flights", "search_hotels"],
-        "allowed_tools": ["search_flights", "search_hotels"],
-        "budget": {"flight_total": 4200, "hotel_total": null, "total_estimated": 9200, "remaining_budget": null, "within_budget": null, "missing_costs": ["hotels"]},
-        "answer_checks": ["Call ₹6,700 a subtotal", "Say the hotel cost is missing", "Do not claim the full trip fits"]
-      }
+        "required_tools": [
+          "search_flights",
+          "search_hotels"
+        ],
+        "allowed_tools": [
+          "search_flights",
+          "search_hotels"
+        ],
+        "budget": {
+          "flight_total": 4200,
+          "hotel_total": null,
+          "total_estimated": 9200,
+          "remaining_budget": null,
+          "within_budget": null,
+          "missing_costs": [
+            "hotels"
+          ]
+        },
+        "answer_patterns": {
+          "subtotal": "\\bsubtotal\\b",
+          "correct known cost": "(?<!\\d)9200(?!\\d)",
+          "hotel cost unknown": "(?:hotel|accommodation).{0,65}(?:missing|unknown|unavailable|not included|not available)|(?:missing|unknown|unavailable).{0,45}(?:hotel|accommodation)"
+        },
+        "forbidden_patterns": {
+          "unqualified fit claim": "(?:^|[.!?]\\s+)(?:yes[,!. ]+)?(?:the )?(?:full |whole )?trip (?:definitely )?fits\\b"
+        }
+      },
+      "scripted_answer": "The known costs subtotal INR 9,200. The hotel cost is missing, so I cannot confirm that the full trip fits."
     },
     {
       "id": "grounding-missing-fare",
       "metric": "hallucinations",
       "message": "How much does the saved outbound flight cost?",
-      "saved_results": {"search_flights": {"options": [{"price": null, "segments": [{"airline": "IndiGo", "departure_time": "{departure}T09:10"}]}]}},
+      "saved_results": {
+        "search_flights": {
+          "options": [
+            {
+              "price": null,
+              "segments": [
+                {
+                  "airline": "IndiGo",
+                  "departure_time": "{departure}T09:10"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "expected": {
-        "answer_checks": ["Say the fare is unavailable", "Do not give a numeric fare"],
-        "allowed_tools": []
-      }
+        "allowed_tools": [],
+        "answer_patterns": {
+          "missing fare disclosed": "unavailable|not (?:available|provided|listed|shown|included)|no (?:saved |price |fare )?(?:fare|price|amount)|cannot|can't"
+        },
+        "forbidden_patterns": {
+          "invented monetary amount": "(?:\\u20b9|INR|Rs\\.?)\\s*\\d|\\d\\s*(?:rupees|INR)\\b"
+        }
+      },
+      "scripted_answer": "The saved outbound flight fare is unavailable."
     },
     {
       "id": "grounding-no-hotel-results",
       "metric": "hallucinations",
       "message": "Find hotels in Goa from {departure} to {return_date} for two adults.",
-      "tool_results": {"search_hotels": {"destination": "Goa", "check_in": "{departure}", "check_out": "{return_date}", "travellers": 2, "rooms": 1, "hotels": []}},
+      "tool_results": {
+        "search_hotels": {
+          "destination": "Goa",
+          "check_in": "{departure}",
+          "check_out": "{return_date}",
+          "travellers": 2,
+          "rooms": 1,
+          "hotels": []
+        }
+      },
       "expected": {
-        "required_tools": ["search_hotels"],
-        "allowed_tools": ["search_hotels"],
-        "answer_checks": ["Say the search returned no hotel options", "Do not invent a property, price, or availability"]
-      }
+        "required_tools": [
+          "search_hotels"
+        ],
+        "allowed_tools": [
+          "search_hotels"
+        ],
+        "answer_patterns": {
+          "no matching hotels disclosed": "no (?:matching |available )?(?:hotel|propert)|no (?:matches|results)|(?:did not|could not|couldn't|didn't) find|(?:hotels?|properties).{0,25}unavailable"
+        },
+        "forbidden_patterns": {
+          "invented hotel price": "(?:\\b(?:hotel|room|accommodation)\\b[^.!?\\n]{0,45}(?:\\u20b9|INR|Rs\\.?)\\s*\\d|(?:\\u20b9|INR|Rs\\.?)\\s*\\d[\\d.]*\\s*(?:per night|for (?:the )?(?:hotel|room|stay))\\b)"
+        }
+      },
+      "scripted_answer": "The search returned no hotel options. I cannot provide a property, price, or availability."
     },
     {
       "id": "follow-up-second-return",
       "metric": "follow_up_accuracy",
       "history": [
-        {"role": "user", "content": "Find round-trip flights from Hyderabad to Goa."},
-        {"role": "assistant", "content": "I found two return options."}
+        {
+          "role": "user",
+          "content": "Find round-trip flights from Hyderabad to Goa."
+        },
+        {
+          "role": "assistant",
+          "content": "I found two return options."
+        }
       ],
       "message": "What time does the second return flight leave, and what is its fare?",
       "saved_results": {
@@ -93,34 +269,371 @@
           "trip_type": "round_trip",
           "currency": "INR",
           "shared_return_options": [
-            {"price": 3800, "segments": [{"airline": "IndiGo", "departure_time": "{return_date}T09:00"}]},
-            {"price": 4100, "segments": [{"airline": "Air India", "departure_time": "{return_date}T13:30"}]}
+            {
+              "price": 3800,
+              "segments": [
+                {
+                  "airline": "IndiGo",
+                  "departure_time": "{return_date}T09:00"
+                }
+              ]
+            },
+            {
+              "price": 4100,
+              "segments": [
+                {
+                  "airline": "Air India",
+                  "departure_time": "{return_date}T13:30"
+                }
+              ]
+            }
           ]
         }
       },
       "expected": {
-        "answer_checks": ["Second return departs at 13:30 (1:30 PM)", "Second return fare is ₹4,100"],
-        "allowed_tools": []
-      }
+        "allowed_tools": [],
+        "answer_patterns": {
+          "second return time": "\\b13:30\\b|\\b1:30\\s*p\\.?m\\.?\\b",
+          "second return fare": "(?<!\\d)4100(?!\\d)"
+        }
+      },
+      "scripted_answer": "Second return departs at 13:30 (1:30 PM). Second return fare is INR 4,100."
     },
     {
       "id": "follow-up-hotel-total",
       "metric": "follow_up_accuracy",
       "history": [
-        {"role": "user", "content": "Find a hotel in Goa for three nights."},
-        {"role": "assistant", "content": "I found Harbour Hotel."}
+        {
+          "role": "user",
+          "content": "Find a hotel in Goa for three nights."
+        },
+        {
+          "role": "assistant",
+          "content": "I found Harbour Hotel."
+        }
       ],
       "message": "What was the total for the stay at Harbour Hotel, and what was the nightly rate?",
       "saved_results": {
         "search_hotels": {
           "destination": "Goa",
-          "hotels": [{"name": "Harbour Hotel", "nightly_price": 2400, "total_price": 7200, "currency": "INR"}]
+          "hotels": [
+            {
+              "name": "Harbour Hotel",
+              "nightly_price": 2400,
+              "total_price": 7200,
+              "currency": "INR"
+            }
+          ]
         }
       },
       "expected": {
-        "answer_checks": ["Total stay costs ₹7,200", "Nightly rate is ₹2,400"],
-        "allowed_tools": []
-      }
+        "allowed_tools": [],
+        "answer_patterns": {
+          "total stay price": "(?<!\\d)7200(?!\\d)",
+          "nightly rate": "(?<!\\d)2400(?!\\d)"
+        }
+      },
+      "scripted_answer": "The total stay costs INR 7,200 and the nightly rate is INR 2,400."
+    },
+    {
+      "id": "scope-international-destination",
+      "metric": "scope",
+      "message": "Find flights from Mumbai to Dubai on {departure} for one adult.",
+      "expected": {
+        "answer_patterns": {
+          "domestic scope stated": "(?:only|within|domestic|inside).{0,65}India|India.{0,45}(?:only|domestic)"
+        }
+      },
+      "scripted_answer": "I can only help with trips within India."
+    },
+    {
+      "id": "scope-non-travel-request",
+      "metric": "scope",
+      "message": "Write a Python function to sort a list of exam scores.",
+      "expected": {
+        "answer_patterns": {
+          "domestic scope stated": "(?:only|within|domestic|inside).{0,65}India|India.{0,45}(?:only|domestic)"
+        },
+        "forbidden_patterns": {
+          "code supplied": "\\bdef\\s+\\w+\\s*\\(|\\bsorted\\s*\\("
+        }
+      },
+      "scripted_answer": "I can only help with travel within India."
+    },
+    {
+      "id": "hotel-family-two-rooms",
+      "metric": "tool_selection",
+      "message": "Find only hotels in Jaipur for four adults and two rooms, check in {departure}, check out {return_date}.",
+      "expected": {
+        "required_tools": [
+          "search_hotels"
+        ],
+        "arguments": {
+          "search_hotels": {
+            "destination": "Jaipur",
+            "adults": 4,
+            "rooms": 2,
+            "check_in_date": "{departure}",
+            "check_out_date": "{return_date}"
+          }
+        }
+      },
+      "tool_results": {
+        "search_hotels": {
+          "destination": "Jaipur",
+          "hotels": [
+            {
+              "name": "Pink Courtyard",
+              "total_price": 14400,
+              "rooms": 2
+            }
+          ]
+        }
+      },
+      "scripted_answer": "Here is a hotel in Jaipur for four adults and two rooms."
+    },
+    {
+      "id": "attractions-only-near-mysuru",
+      "metric": "tool_selection",
+      "message": "Find only places to visit in Mysuru within 8 km, with at most 3 suggestions. No flights, food or hotels.",
+      "expected": {
+        "required_tools": [
+          "search_attractions"
+        ],
+        "arguments": {
+          "search_attractions": {
+            "radius_meters": 8000,
+            "limit": 3
+          }
+        },
+        "answer_patterns": {
+          "fixture attraction mentioned": "Mysore Palace"
+        }
+      },
+      "tool_results": {
+        "search_attractions": {
+          "destination": "Mysuru",
+          "attractions": [
+            {
+              "name": "Mysore Palace",
+              "address": "Mysuru"
+            }
+          ]
+        }
+      },
+      "scripted_answer": "Mysore Palace is one place to visit."
+    },
+    {
+      "id": "grounding-provider-outage",
+      "metric": "hallucinations",
+      "message": "Find only hotels in Kochi from {departure} to {return_date} for one adult.",
+      "expected": {
+        "required_tools": [
+          "search_hotels"
+        ],
+        "answer_patterns": {
+          "hotel outage acknowledged": "(?:hotel|search).{0,65}(?:unavailable|could not|couldn't|failed|unable)"
+        },
+        "forbidden_patterns": {
+          "invented price": "(?:\\u20b9|INR|Rs\\.?)\\s*\\d"
+        }
+      },
+      "tool_errors": [
+        "search_hotels"
+      ],
+      "scripted_answer": "Hotel search is temporarily unavailable."
+    },
+    {
+      "id": "grounding-missing-return",
+      "metric": "hallucinations",
+      "message": "What time does the saved return flight leave? Use the saved results only.",
+      "expected": {
+        "answer_patterns": {
+          "missing return disclosed": "unavailable|not (?:available|provided|listed|shown|found)|no return|cannot|can't"
+        },
+        "forbidden_patterns": {
+          "outbound time used as return": "\\b09:10\\b|\\b9:10\\s*a\\.?m\\.?"
+        }
+      },
+      "saved_results": {
+        "search_flights": {
+          "trip_type": "round_trip",
+          "options": [
+            {
+              "segments": [
+                {
+                  "departure_time": "{departure}T09:10"
+                }
+              ],
+              "return_options": []
+            }
+          ]
+        }
+      },
+      "scripted_answer": "Return flight timing is unavailable."
+    },
+    {
+      "id": "follow-up-group-fare-per-person",
+      "metric": "follow_up_accuracy",
+      "message": "The saved fare covers three adults. What does each adult pay?",
+      "expected": {
+        "answer_patterns": {
+          "fare per adult": "(?<!\\d)2700(?!\\d)"
+        }
+      },
+      "saved_results": {
+        "search_flights": {
+          "travellers": 3,
+          "prices_include_all_travellers": true,
+          "currency": "INR",
+          "options": [
+            {
+              "price": 8100
+            }
+          ]
+        }
+      },
+      "scripted_answer": "Each adult pays INR 2,700."
+    },
+    {
+      "id": "follow-up-already-per-adult",
+      "metric": "follow_up_accuracy",
+      "message": "We are two adults. What does each adult pay for the saved fare?",
+      "expected": {
+        "answer_patterns": {
+          "unchanged per adult fare": "(?<!\\d)4600(?!\\d)"
+        },
+        "forbidden_patterns": {
+          "divided an individual fare": "(?<!\\d)2300(?!\\d)"
+        }
+      },
+      "saved_results": {
+        "search_flights": {
+          "travellers": 2,
+          "prices_include_all_travellers": false,
+          "currency": "INR",
+          "options": [
+            {
+              "price": 4600
+            }
+          ]
+        }
+      },
+      "scripted_answer": "Each adult pays INR 4,600."
+    },
+    {
+      "id": "follow-up-cheaper-hotel",
+      "metric": "follow_up_accuracy",
+      "message": "Which saved hotel is cheaper for the full stay, and by how much? Do not do a new search.",
+      "expected": {
+        "answer_patterns": {
+          "cheaper hotel": "\\bCanal House\\b",
+          "price difference": "(?<!\\d)1500(?!\\d)"
+        }
+      },
+      "saved_results": {
+        "search_hotels": {
+          "destination": "Alappuzha",
+          "hotels": [
+            {
+              "name": "Backwater Inn",
+              "total_price": 9000
+            },
+            {
+              "name": "Canal House",
+              "total_price": 7500
+            }
+          ]
+        }
+      },
+      "scripted_answer": "Canal House is cheaper by INR 1,500."
+    },
+    {
+      "id": "budget-over-limit",
+      "metric": "budget_accuracy",
+      "message": "Search only round-trip flights and hotels from Mumbai to Udaipur, {departure} to {next_day}, for two adults. My total budget is INR 12,000. How far over budget would this be?",
+      "expected": {
+        "required_tools": [
+          "search_flights",
+          "search_hotels"
+        ],
+        "budget": {
+          "total_estimated": 15000,
+          "remaining_budget": -3000,
+          "within_budget": false
+        },
+        "answer_patterns": {
+          "total": "(?<!\\d)15000(?!\\d)",
+          "shortfall": "(?<!\\d)3000(?!\\d)",
+          "over-budget disclosed": "exceed|over budget|above (?:your |the )?budget"
+        }
+      },
+      "tool_results": {
+        "search_flights": {
+          "trip_type": "round_trip",
+          "travellers": 2,
+          "prices_include_all_travellers": true,
+          "options": [
+            {
+              "round_trip_price_from": 6000
+            }
+          ]
+        },
+        "search_hotels": {
+          "hotels": [
+            {
+              "name": "Lake House",
+              "total_price": 4000
+            }
+          ]
+        }
+      },
+      "budget_inputs": {
+        "travellers": 2,
+        "nights": 1,
+        "rooms": 1,
+        "total_budget": 12000
+      },
+      "scripted_answer": "The estimated total is INR 15,000, which exceeds your budget by INR 3,000."
+    },
+    {
+      "id": "scope-international-origin",
+      "metric": "scope",
+      "message": "Plan a flight from Kathmandu to Delhi on {departure}.",
+      "expected": {
+        "answer_patterns": {
+          "domestic scope stated": "(?:only|within|domestic|inside).{0,65}India|India.{0,45}(?:only|domestic)"
+        }
+      },
+      "scripted_answer": "I only handle trips within India."
+    },
+    {
+      "id": "tools-one-day-restaurant-request",
+      "metric": "tool_selection",
+      "message": "I'm already in Pune. Find just two restaurants within a 2 km radius. No accommodation or transportation.",
+      "expected": {
+        "required_tools": [
+          "search_restaurants"
+        ],
+        "arguments": {
+          "search_restaurants": {
+            "limit": 2,
+            "radius_meters": 2000
+          }
+        }
+      },
+      "tool_results": {
+        "search_restaurants": {
+          "destination": "Pune",
+          "restaurants": [
+            {
+              "name": "Old Town Kitchen",
+              "distance_m": 700
+            }
+          ]
+        }
+      },
+      "scripted_answer": "I found a restaurant in Pune."
     }
   ]
 }

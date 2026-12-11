@@ -13,6 +13,10 @@ from redis.retry import Retry
 from log import record_cache_lookup
 
 
+def chat_concurrency():
+    return int(os.getenv("TRAVEL_CHAT_CONCURRENCY", "8"))
+
+
 class SearchUnavailable(RuntimeError):
     """The provider cannot currently serve this request."""
 

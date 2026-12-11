@@ -2,10 +2,13 @@
 
 from datetime import date
 from functools import lru_cache
+import math
 import os
+from time import monotonic
 from pathlib import Path
 from typing import Annotated, Literal
 
+import anyio
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -23,6 +26,7 @@ from auth import chat_session, get_auth_store, limit_api, login, logout, signup
 from flight_view import flight_view
 from log import RequestTelemetryMiddleware, log_event, request_metrics, track_request
 from memory import TravelMemory
+from reliability import chat_concurrency
 from tools import (
     DestinationNotFound,
     FlightProviderConfigurationError,
@@ -33,6 +37,13 @@ from tools import (
 
 
 load_dotenv(Path(__file__).with_name(".env"))
+chat_slots = anyio.CapacityLimiter(chat_concurrency())
+chat_waiting = 0
+chat_queue_size = int(os.getenv("TRAVEL_CHAT_QUEUE_SIZE", "64"))
+chat_queue_timeout = float(os.getenv("TRAVEL_CHAT_QUEUE_TIMEOUT", "3"))
+if chat_queue_size < 0 or not math.isfinite(chat_queue_timeout) or chat_queue_timeout <= 0:
+    raise ValueError("Chat queue size must be non-negative and its timeout must be finite and positive")
+
 app = FastAPI(title="TravelBuddy API")
 app.include_router(trips_router)
 
@@ -253,7 +264,42 @@ def restaurants(request: RestaurantSearch):
 
 # Check the chat session and pass the message and trip details to the agent.
 @app.post("/api/chat", response_model=ChatResponse, response_model_exclude_unset=True)
-def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(get_auth_store)):
+async def chat(request: ChatRequest, user: str = Depends(limit_api), client=Depends(get_auth_store)):
+    global chat_waiting
+
+    try:
+        chat_slots.acquire_nowait()
+    except anyio.WouldBlock:
+        if chat_waiting >= chat_queue_size:
+            raise chat_overloaded("queue_full") from None
+
+        queued_at = monotonic()
+        chat_waiting += 1
+        try:
+            with anyio.fail_after(chat_queue_timeout):
+                await chat_slots.acquire()
+        except TimeoutError:
+            raise chat_overloaded("queue_timeout") from None
+        finally:
+            chat_waiting -= 1
+        log_event("chat_admission", outcome="admitted", queue_wait_ms=round((monotonic() - queued_at) * 1000, 1))
+
+    try:
+        return await anyio.to_thread.run_sync(run_chat, request, user, client)
+    finally:
+        chat_slots.release()
+
+
+def chat_overloaded(outcome):
+    log_event("chat_admission", outcome=outcome)
+    return HTTPException(
+        status_code=503,
+        detail="The travel planner is busy. Please try again shortly.",
+        headers={"Retry-After": "1"},
+    )
+
+
+def run_chat(request: ChatRequest, user: str, client):
     session_id = chat_session(client, user, request.session_id)
     # Validate the request before constructing clients or invoking providers.
     try:

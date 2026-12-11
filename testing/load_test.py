@@ -11,7 +11,7 @@ import re
 import socket
 import subprocess
 import sys
-from threading import Barrier, local
+from threading import Barrier
 from time import perf_counter, process_time, sleep
 
 import httpx
@@ -68,11 +68,15 @@ def serve(port):
     import main
     from memory import TravelMemory
 
+    rendezvous = Barrier(2, timeout=10)
+
     class BedrockStub:
         def converse(self, **request):
             sleep(MODEL_DELAY)
             message = request["messages"][-1]["content"][0]["text"]
             marker = re.match(r"load-[\w-]+", message).group()
+            if marker.startswith("load-forced-"):
+                rendezvous.wait()
             return {
                 "output": {"message": {"role": "assistant", "content": [
                     {"text": json.dumps({"answer": f"Ack {marker}", "itinerary": [], "attractions": []})},
@@ -81,27 +85,8 @@ def serve(port):
                 "usage": {"inputTokens": 100, "outputTokens": 12},
             }
 
-    class RaceMemory(TravelMemory):
-        """Pause two real append calls immediately after reading shared history."""
-
-        rendezvous = Barrier(2, timeout=10)
-        context = local()
-
-        def append_message(self, session_id, role, content):
-            self.context.pause = session_id.endswith(":forced") and role == "user"
-            try:
-                super().append_message(session_id, role, content)
-            finally:
-                self.context.pause = False
-
-        def get_messages(self, session_id):
-            history = super().get_messages(session_id)
-            if getattr(self.context, "pause", False):
-                self.rendezvous.wait()
-            return history
-
     store = get_auth_store()
-    memory = RaceMemory(client=store)
+    memory = TravelMemory(client=store)
     for user in range(max(CONCURRENCY)):
         store.set(token_key(f"{TOKEN}{user}"), digest(f"user-{user}"), ex=3600)
 
@@ -212,7 +197,7 @@ async def shared_session(client, parallel, runs, *, forced=False):
     for run in range(runs):
         session = "forced" if forced else f"shared-{parallel}-{run}"
         await seed(client, 0, session)
-        markers = [f"load-shared-{parallel}-{run}-{i}" for i in range(parallel)]
+        markers = [f"load-{session}-{i}" for i in range(parallel)]
         responses = await asyncio.gather(*(chat(client, 0, session, marker) for marker in markers))
         result["failed_responses"] += sum(outcome != "success" for _, outcome in responses)
         history = (await client.get(f"/_benchmark/session/0/{session}")).json()
@@ -222,7 +207,12 @@ async def shared_session(client, parallel, runs, *, forced=False):
         )
         missing = expected - actual
         extra = actual - expected
-        result["inconsistent_runs"] += bool(missing or extra)
+        paired_history = all(
+            user["role"] == "user"
+            and assistant == {"role": "assistant", "content": f"Ack {user['content']}"}
+            for user, assistant in zip(history[::2], history[1::2])
+        )
+        result["inconsistent_runs"] += bool(missing or extra or not paired_history)
         result["missing_users"] += sum(count for (role, _), count in missing.items() if role == "user")
         result["missing_assistants"] += sum(count for (role, _), count in missing.items() if role == "assistant")
         result["extra_messages"] += extra.total()

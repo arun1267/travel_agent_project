@@ -444,11 +444,12 @@ Local verification on 4 December 2026:
   The live PostgreSQL and Redis integration cases were excluded from this run.
 - **Chromium:** 3 fixture-based tests passed and 1 live account test was skipped.
   Playwright built and served the production frontend for the run.
-- **AI evaluation:** 8/8 deterministic cases passed. Tool selection, budget
-  accuracy, grounding, and follow-up accuracy each passed 2/2. The evaluation
-  uses scripted Bedrock and provider responses. See the
-  [evaluation report](testing/reports/evaluation-report.md) and
-  [dataset](testing/evaluation_cases.json).
+- **AI evaluation:** The 20-case dataset checks travel scope, tool choice and
+  arguments, budget accuracy, grounding, and follow-up answers. Reports
+  distinguish scripted fixtures from live Bedrock responses and AWS access
+  failures. See the [dataset](testing/evaluation_cases.json),
+  [scripted report](testing/reports/evaluation-report.md), and
+  [live Nova Lite report](testing/reports/evaluation-report-live-amazon.nova-lite-v1-0.md).
 
 From the repository root:
 
@@ -462,6 +463,20 @@ npm --prefix frontend exec -- playwright install chromium
 npm --prefix frontend run test:e2e
 ```
 
+Run the suite against the model configured in `backend/.env` and write a
+model-specific JSON and Markdown report:
+
+```powershell
+python testing/generate_evaluation_report.py --live
+```
+
+Use `--model-id` and `--region` for an explicit Bedrock target. Live runs
+use the Bedrock Converse API and may incur charges. Travel-provider
+results remain fixed for repeatable scoring, and the cases contain synthetic
+traveller prompts. JSON reports include model answers, assertion failures,
+token counts when returned by Bedrock, and per-case elapsed times.
+
+
 Set `TRAVEL_TEST_DATABASE_URL` and `TRAVEL_TEST_REDIS_URL` to disposable
 services for the integration tests. Without overrides, those tests read the
 corresponding URLs from `backend/.env`. Missing URLs skip those tests.
@@ -470,6 +485,13 @@ FastAPI on port 8000 with a disposable initialized database, Redis, and
 `CORS_ORIGINS=http://127.0.0.1:4173`. The
 [GitHub Actions workflow](.github/workflows/backend-tests.yml) provisions
 disposable PostgreSQL and Redis instances for this path.
+
+CI reports backend line and branch coverage in the run summary and uploads
+the XML report. Ruff and Biome lint Python and frontend code. The workflow
+audits Python and npm dependencies, builds both Docker images, and scans the
+local images with Grype. Python audit findings fail the job. The npm and
+image jobs fail on high or critical findings. Audit and image scan reports
+are available as workflow artifacts.
 
 ## Load testing results
 

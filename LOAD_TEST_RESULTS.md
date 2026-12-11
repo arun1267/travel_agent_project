@@ -46,3 +46,34 @@ The run used the real FastAPI route, agent loop, telemetry, and local session st
 1. Make history appends atomic in both storage modes. If later replies must see earlier completed turns, coordinate the entire turn per session across workers. Repeat the controlled collision against Redis and more than one worker.
 2. Track model-gate rejections separately from successful chats. Repeat longer stages around the observed threshold with staging dependencies before setting production concurrency or throughput targets.
 
+
+
+## Chat admission follow-up
+
+The API admits eight active chats per worker by default. Up to 64 additional chats can wait asynchronously for a slot for up to three seconds. A full queue or expired wait returns HTTP 503 with `Retry-After: 1`. The `chat_admission` log records queue wait on admission and distinguishes `queue_full` from `queue_timeout`. The wait budget starts after authentication and applies to admission. Client latency also includes transport, authentication, and chat execution.
+
+A fresh before-and-after run used the same five-second stages, one Uvicorn worker, local session storage, and a 100 ms Bedrock stub. The pre-queue rerun had 12 failures out of 293 requests at 12 users (4.1%) and one out of 199 at 64 users (0.5%). The original run's failure percentages above were higher. With the queue, every measured request succeeded across all seven stages.
+
+- At 12 users, successful throughput was 54.4 before and 54.7 chats per second with the queue. Successful p95 was 277 ms before and 284 ms with the queue.
+- At 64 users, successful throughput was 28.3 before and 29.3 chats per second with the queue. Successful p95 was 5.23 s before and 5.38 s with the queue.
+
+A second queued run used 12 slots per worker. Every measured request succeeded again. At 16 users, throughput rose from 43.7 to 68.2 successful chats per second and p95 fell from 838 ms to 487 ms. At 64 users, throughput rose from 29.3 to 38.0 chats per second and p95 fell from 5.38 s to 4.41 s. At 32 users, throughput stayed near 30 chats per second. The results vary by stage and use a stub model, so eight remains the default until live provider capacity is measured.
+
+### Scaling the backend
+
+- `TRAVEL_CHAT_CONCURRENCY` sets the active chat and simultaneous Bedrock call limits per worker. `TRAVEL_CHAT_QUEUE_SIZE` sets the number of waiting chats and accepts zero to disable waiting. `TRAVEL_CHAT_QUEUE_TIMEOUT` sets the maximum queue wait in seconds.
+- `WEB_CONCURRENCY` sets the Uvicorn worker count in the backend container. Use Redis-backed authentication and conversation storage for multiple workers or replicas. Keep process-local storage on one worker.
+- Multiply the per-worker limits by worker count and replica count when budgeting possible provider concurrency. For example, two workers at eight slots each can make up to sixteen simultaneous Bedrock calls. Request and token quotas also depend on model rounds, retries, and response lengths.
+- Benchmark additional workers with real Redis and staging providers before increasing production capacity. Compare successful throughput, p95 latency, queue rejections, provider throttling, and resource utilization. If provider quotas bind first, increasing worker count can increase throttling.
+
+## Concurrency retest · 11 December 2026
+
+The current version_3 working tree completed all 1,413 measured chat requests across seven five-second stages at 1, 4, 8, 12, 16, 32 and 64 concurrent users. The benchmark used one local Uvicorn worker, eight active chat slots, in-memory sessions and a deterministic 100 ms Bedrock stub.
+
+- At 12 users, all 179 requests succeeded. The original baseline had a 62.88% failure rate. Successful throughput was 34.7 chats/s and p95 was 1.10 s, compared with 70.9 chats/s and 156 ms in that baseline.
+- At 16 users, all 378 requests succeeded at 72.6 chats/s and 240 ms p95. The original baseline had a 59.12% failure rate.
+- At 32 and 64 users, all 194 and 256 requests succeeded. The original failure rates were 31.93% and 15.94%. The retest sustained 34.8 and 40.9 successful chats/s with p95 latency of 3.88 and 4.03 s.
+
+All 140 requests in the 30 ordinary same-session bursts succeeded, with no missing, duplicated or mismatched messages. The controlled two-request overlap retained both user messages and their paired assistant replies. The original controlled collision lost one user message.
+
+The retest reproduced the earlier queued run's zero-error result and verified the local history collision fix. Throughput and tail latency varied across the short runs. Repeat with the command in **Reproduce** and the default eight-slot limit. Live Render, Bedrock, Redis and multiple workers were outside this benchmark.

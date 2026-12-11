@@ -10,6 +10,36 @@ import redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
+from local_auth_store import LocalAuthStore
+
+
+SESSION_KEYS = (
+    "messages",
+    "last_flights",
+    "last_hotels",
+    "last_attractions",
+    "last_restaurants",
+    "budget_inputs",
+    "meta",
+)
+
+
+APPEND_MESSAGES_SCRIPT = """
+local raw = redis.call('GET', KEYS[1])
+local messages = {}
+if raw and string.match(raw, '^%s*%[') then
+    local ok, decoded = pcall(cjson.decode, raw)
+    if ok then messages = decoded end
+end
+for _, message in ipairs(cjson.decode(ARGV[2])) do
+    messages[#messages + 1] = message
+end
+redis.call('SET', KEYS[1], cjson.encode(messages), 'EX', ARGV[1])
+for i = 2, #KEYS do
+    redis.call('EXPIRE', KEYS[i], ARGV[1])
+end
+"""
+
 
 class TravelMemory:
     """Stores conversation messages and structured tool results per session."""
@@ -42,17 +72,8 @@ class TravelMemory:
     # Extend the expiry time of this session's stored data.
     def _touch(self, session_id: str) -> None:
         """Refresh TTL on all keys for this session."""
-        for name in (
-            "messages",
-            "last_flights",
-            "last_hotels",
-            "last_attractions",
-            "last_restaurants",
-            "budget_inputs",
-            "meta",
-        ):
-            key = self._key(session_id, name)
-            self.client.expire(key, self.ttl)
+        for name in SESSION_KEYS:
+            self.client.expire(self._key(session_id, name), self.ttl)
 
     # ------------------------------------------------------------------
     # Messages
@@ -60,7 +81,10 @@ class TravelMemory:
 
     # Load this session's saved chat messages.
     def get_messages(self, session_id: str) -> list[dict[str, str]]:
-        raw = self.client.get(self._key(session_id, "messages"))
+        return self._decode_messages(self.client.get(self._key(session_id, "messages")))
+
+    @staticmethod
+    def _decode_messages(raw: str | bytes | None) -> list[dict[str, str]]:
         if not raw:
             return []
         try:
@@ -80,9 +104,34 @@ class TravelMemory:
 
     # Add one message to the saved conversation.
     def append_message(self, session_id: str, role: str, content: str) -> None:
-        messages = self.get_messages(session_id)
-        messages.append({"role": role, "content": content})
-        self.save_messages(session_id, messages)
+        self._append_messages(session_id, [{"role": role, "content": content}])
+
+    def append_turn(self, session_id: str, user_message: str, answer: str) -> None:
+        self._append_messages(session_id, [
+            {"role": "user", "content": user_message},
+            {"role": "assistant", "content": answer},
+        ])
+
+    def _append_messages(self, session_id: str, additions: list[dict[str, str]]) -> None:
+        key = self._key(session_id, "messages")
+        related_keys = [self._key(session_id, name) for name in SESSION_KEYS if name != "messages"]
+
+        if isinstance(self.client, LocalAuthStore):
+            def updated_history(raw):
+                return json.dumps(self._decode_messages(raw) + additions, ensure_ascii=False)
+
+            self.client.update(key, updated_history, ex=self.ttl, refresh_keys=related_keys)
+            return
+
+        # Redis executes the read, append, and expiry refresh as one operation.
+        self.client.eval(
+            APPEND_MESSAGES_SCRIPT,
+            1 + len(related_keys),
+            key,
+            *related_keys,
+            self.ttl,
+            json.dumps(additions, ensure_ascii=False),
+        )
 
     # ------------------------------------------------------------------
     # Structured tool results
@@ -164,20 +213,7 @@ class TravelMemory:
 
     # Delete the messages and results saved for this session.
     def clear_session(self, session_id: str) -> None:
-        keys = [
-            self._key(session_id, name)
-            for name in (
-                "messages",
-                "last_flights",
-                "last_hotels",
-                "last_attractions",
-                "last_restaurants",
-                "budget_inputs",
-                "meta",
-            )
-        ]
-        if keys:
-            self.client.delete(*keys)
+        self.client.delete(*(self._key(session_id, name) for name in SESSION_KEYS))
 
     # Check whether the storage service responds.
     def ping(self) -> bool:

@@ -27,7 +27,7 @@ from log import log_event, record_bedrock_usage, track_operation, track_request
 from memory import TravelMemory
 from pydantic import ValidationError
 from travel_response import ModelReply
-from reliability import ProviderGate
+from reliability import ProviderGate, chat_concurrency
 from prompt import SYSTEM_PROMPT
 from tool_arguments import InvalidToolArguments
 from tools import (
@@ -127,7 +127,8 @@ class TravelAgent:
         self.region_name = region_name or os.getenv(
             "AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1")
         )
-        self.model_gate = ProviderGate(8)
+        model_concurrency = chat_concurrency()
+        self.model_gate = ProviderGate(model_concurrency)
         self.max_tool_rounds = max_tool_rounds
 
         self.client = boto3.client(
@@ -136,6 +137,7 @@ class TravelAgent:
             config=Config(
                 connect_timeout=3,
                 read_timeout=25,
+                max_pool_connections=max(10, model_concurrency),
                 retries={"total_max_attempts": 1},
             ),
         )
@@ -304,7 +306,6 @@ class TravelAgent:
             }
         )
 
-        self._memory_call(self.memory.append_message, session_id, "user", user_message)
         current_results: dict[str, dict[str, Any] | None] = {}
         notices: dict[str, str] = {}
         unavailable: dict[str, str] = {}
@@ -325,7 +326,7 @@ class TravelAgent:
             history_answer = answer
             if itinerary:
                 history_answer += "\nItinerary: " + json.dumps(itinerary, ensure_ascii=False)
-            self._memory_call(self.memory.append_message, session_id, "assistant", history_answer)
+            self._memory_call(self.memory.append_turn, session_id, user_message, history_answer)
             metrics.outcome = "partial" if outcome == "success" and notices else outcome
             return {
                 "answer": answer,

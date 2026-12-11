@@ -685,7 +685,6 @@ class TravelTools:
         if flight_result and isinstance(flight_result, dict):
             options = flight_result.get("options") or []
             if options:
-                best = None
                 best_price = None
                 for opt in options:
                     price = (
@@ -699,7 +698,6 @@ class TravelTools:
                     )
                     if price is not None and (best_price is None or price < best_price):
                         best_price = price
-                        best = opt
 
                 if best_price is not None:
                     if flight_result.get("prices_include_all_travellers"):

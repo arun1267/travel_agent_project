@@ -26,6 +26,17 @@ class LocalAuthStore:
             self._values[key] = (value, now + ex)
             return True
 
+    def update(self, key, transform, *, ex, refresh_keys):
+        with self._lock:
+            now = monotonic()
+            self._prune(now)
+            expires = now + ex
+            value = transform(self._values.get(key, (None, 0))[0])
+            self._values[key] = (value, expires)
+            for related_key in refresh_keys:
+                if related_key in self._values:
+                    self._values[related_key] = (self._values[related_key][0], expires)
+
     # Look up a value after clearing expired entries.
     def get(self, key):
         with self._lock:
